@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- 모니터 테두리 -->
+    <path
+        android:pathData="M32,34 L76,34 L76,68 L32,68 Z"
+        android:strokeColor="#FFFFFF"
+        android:strokeWidth="4"
+        android:fillColor="#00000000" />
+    <!-- 받침 -->
+    <path
+        android:pathData="M46,72 L62,72 L62,76 L46,76 Z"
+        android:fillColor="#FFFFFF" />
+    <!-- 온에어 표시 -->
+    <path
+        android:pathData="M69,41 m-4,0 a4,4 0 1,0 8,0 a4,4 0 1,0 -8,0"
+        android:fillColor="#FF5F5F" />
+    <!-- 신호 파형 -->
+    <path
+        android:pathData="M39,58 L45,49 L51,61 L57,50 L63,57"
+        android:strokeColor="#FFFFFF"
+        android:strokeWidth="3"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:fillColor="#00000000" />
+</vector>

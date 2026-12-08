@@ -1,0 +1,653 @@
+package com.ju78young.tdworklog
+
+import android.app.DatePickerDialog
+import android.app.AlertDialog
+import android.content.Intent
+import android.graphics.Color
+import android.graphics.Typeface
+import android.net.Uri
+import android.os.Bundle
+import android.text.Editable
+import android.text.InputType
+import android.text.TextWatcher
+import android.util.TypedValue
+import android.view.Gravity
+import android.view.View
+import android.widget.EditText
+import android.widget.FrameLayout
+import android.widget.ImageView
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.TextView
+import android.widget.Toast
+import androidx.activity.ComponentActivity
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.FileProvider
+import com.ju78young.tdworklog.data.Categories
+import com.ju78young.tdworklog.data.LogDb
+import com.ju78young.tdworklog.data.LogEntry
+import com.ju78young.tdworklog.data.LogTable
+import com.ju78young.tdworklog.ui.Ui
+import com.ju78young.tdworklog.ui.dp
+import com.ju78young.tdworklog.ui.dpf
+import com.ju78young.tdworklog.util.ImageStore
+import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Calendar
+import java.util.Date
+import java.util.Locale
+
+/**
+ * 새 일지 작성 · 기존 일지 수정.
+ * 사진은 「사진 + 하단 설명」 블록으로, 표는 칸을 직접 고치는 표 블록으로 붙인다.
+ */
+class EditActivity : ComponentActivity() {
+
+    companion object {
+        const val EXTRA_ID = "entry_id"
+    }
+
+    private sealed class Block {
+        data class Photo(
+            val dbId: Long,
+            val isAsset: Boolean,
+            val path: String,
+            var caption: String
+        ) : Block()
+
+        data class Table(
+            var title: String,
+            var hasHeader: Boolean,
+            val cells: MutableList<MutableList<String>>
+        ) : Block()
+    }
+
+    private lateinit var db: LogDb
+    private var entryId = 0L
+    private var isBuiltin = false
+    private var page = 0
+    private var keywords = ""
+    private var sortOrder = 0
+    private var date = ""
+
+    private lateinit var titleEt: EditText
+    private lateinit var symptomEt: EditText
+    private lateinit var causeEt: EditText
+    private lateinit var actionEt: EditText
+    private lateinit var memoEt: EditText
+    private lateinit var dateTv: TextView
+    private lateinit var blocksBox: LinearLayout
+    private lateinit var busy: TextView
+
+    private var category = "트러블슈팅"
+    private val chips = HashMap<String, TextView>()
+    private val blocks = ArrayList<Block>()
+    private val removedPhotoIds = ArrayList<Long>()
+    private val newFiles = ArrayList<String>()
+    private var cameraFile: File? = null
+
+    private val takePicture = registerForActivityResult(ActivityResultContracts.TakePicture()) { ok ->
+        val f = cameraFile
+        cameraFile = null
+        if (ok && f != null && f.length() > 0) importFiles(listOf(f)) else f?.delete()
+    }
+
+    private val pickImages =
+        registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris: List<Uri> ->
+            if (uris.isNotEmpty()) importUris(uris)
+        }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        db = LogDb.get(this)
+        entryId = intent.getLongExtra(EXTRA_ID, 0L)
+        setContentView(buildUi())
+        if (entryId > 0L) loadExisting() else date = today()
+        renderDate()
+        renderBlocks()
+    }
+
+    // ------------------------------------------------------------------ 화면
+
+    private fun buildUi(): View {
+        val root = FrameLayout(this).apply { setBackgroundColor(Ui.BG) }
+        val column = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        root.addView(column, FrameLayout.LayoutParams(Ui.MATCH, Ui.MATCH))
+
+        val bar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(8), dp(10), dp(10), dp(6))
+        }
+        bar.addView(Ui.text(this, "취소", 15f, Ui.SUB, true).apply {
+            setPadding(dp(12), dp(8), dp(12), dp(8))
+            setOnClickListener { askCancel() }
+        })
+        val barTitle = Ui.text(this, "새 일지", 16f, Ui.TEXT, true)
+        bar.addView(barTitle, LinearLayout.LayoutParams(0, Ui.WRAP, 1f).apply { gravity = Gravity.CENTER })
+        bar.addView(Ui.text(this, "저장", 15f, Ui.ACCENT, true).apply {
+            setPadding(dp(12), dp(8), dp(12), dp(8))
+            setOnClickListener { save() }
+        })
+        column.addView(bar)
+        if (entryId > 0L) barTitle.text = "일지 수정"
+
+        val scroll = ScrollView(this)
+        val form = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(16), dp(4), dp(16), dp(48))
+        }
+        scroll.addView(form, FrameLayout.LayoutParams(Ui.MATCH, Ui.WRAP))
+        column.addView(scroll, LinearLayout.LayoutParams(Ui.MATCH, 0, 1f))
+
+        // 제목
+        form.addView(Ui.label(this, "제목"))
+        titleEt = field("예) W/B-2 리피터 고장 시 대체 조치", false)
+        form.addView(titleEt, LinearLayout.LayoutParams(Ui.MATCH, Ui.WRAP))
+        form.addView(Ui.text(this, "무엇이 안 됐는지·고장인지 한 줄로 적습니다.", 12f, Ui.SUB),
+            LinearLayout.LayoutParams(Ui.MATCH, Ui.WRAP).apply { topMargin = dp(5) })
+
+        // 카테고리
+        form.addView(Ui.label(this, "카테고리"), LinearLayout.LayoutParams(Ui.MATCH, Ui.WRAP).apply { topMargin = dp(16) })
+        val chipRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        val chipScroll = android.widget.HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false }
+        chipScroll.addView(chipRow)
+        for (name in Categories.list) {
+            val chip = Ui.text(this, name, 13f, Ui.SUB, true).apply {
+                setPadding(dp(12), dp(7), dp(12), dp(7))
+                setOnClickListener {
+                    category = name
+                    paintChips()
+                }
+            }
+            chips[name] = chip
+            chipRow.addView(chip, LinearLayout.LayoutParams(Ui.WRAP, Ui.WRAP).apply { rightMargin = dp(7) })
+        }
+        form.addView(chipScroll, LinearLayout.LayoutParams(Ui.MATCH, Ui.WRAP))
+        paintChips()
+
+        // 날짜
+        form.addView(Ui.label(this, "날짜"), LinearLayout.LayoutParams(Ui.MATCH, Ui.WRAP).apply { topMargin = dp(16) })
+        dateTv = Ui.text(this, "", 16f, Ui.TEXT).apply {
+            background = Ui.round(Ui.CARD, dpf(10), Ui.LINE, dp(1))
+            setPadding(dp(14), dp(12), dp(14), dp(12))
+            setOnClickListener { pickDate() }
+        }
+        form.addView(dateTv, LinearLayout.LayoutParams(Ui.MATCH, Ui.WRAP))
+
+        // 내용
+        form.addView(Ui.label(this, "증상 · 상황"), LinearLayout.LayoutParams(Ui.MATCH, Ui.WRAP).apply { topMargin = dp(16) })
+        symptomEt = field("예) 052 생방송 중 프롬프터 글씨가 안 보임", true)
+        form.addView(symptomEt, LinearLayout.LayoutParams(Ui.MATCH, Ui.WRAP))
+
+        form.addView(Ui.label(this, "원인 · 배경"), LinearLayout.LayoutParams(Ui.MATCH, Ui.WRAP).apply { topMargin = dp(16) })
+        causeEt = field("모르면 비워 두세요", true)
+        form.addView(causeEt, LinearLayout.LayoutParams(Ui.MATCH, Ui.WRAP))
+
+        form.addView(Ui.label(this, "조치 · 내용"), LinearLayout.LayoutParams(Ui.MATCH, Ui.WRAP).apply { topMargin = dp(16) })
+        actionEt = field("이렇게 했다 (사진 설명과 별개로 글로 적는 조치)", true)
+        form.addView(actionEt, LinearLayout.LayoutParams(Ui.MATCH, Ui.WRAP))
+
+        form.addView(Ui.label(this, "메모"), LinearLayout.LayoutParams(Ui.MATCH, Ui.WRAP).apply { topMargin = dp(16) })
+        memoEt = field("그 밖에 기억해 둘 것", true)
+        form.addView(memoEt, LinearLayout.LayoutParams(Ui.MATCH, Ui.WRAP))
+
+        // 기록 블록
+        form.addView(Ui.label(this, "조치 기록 — 사진 · 표"), LinearLayout.LayoutParams(Ui.MATCH, Ui.WRAP).apply { topMargin = dp(20) })
+        val buttons = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        buttons.addView(Ui.button(this, "📷 촬영", Ui.alpha(Ui.ACCENT, 0.10f), Ui.ACCENT).apply {
+            setOnClickListener { shoot() }
+        }, LinearLayout.LayoutParams(0, Ui.WRAP, 1f).apply { rightMargin = dp(4) })
+        buttons.addView(Ui.button(this, "🖼 갤러리", Ui.alpha(Ui.ACCENT, 0.10f), Ui.ACCENT).apply {
+            setOnClickListener { pickImages.launch(arrayOf("image/*")) }
+        }, LinearLayout.LayoutParams(0, Ui.WRAP, 1f).apply { leftMargin = dp(4); rightMargin = dp(4) })
+        buttons.addView(Ui.button(this, "＋ 표", Ui.alpha(Ui.ACCENT, 0.10f), Ui.ACCENT).apply {
+            setOnClickListener { addTable() }
+        }, LinearLayout.LayoutParams(0, Ui.WRAP, 1f).apply { leftMargin = dp(4) })
+        form.addView(buttons, LinearLayout.LayoutParams(Ui.MATCH, Ui.WRAP).apply { topMargin = dp(2) })
+
+        busy = Ui.text(this, "", 12f, Ui.SUB)
+        form.addView(busy, LinearLayout.LayoutParams(Ui.MATCH, Ui.WRAP).apply { topMargin = dp(6) })
+
+        blocksBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        form.addView(blocksBox, LinearLayout.LayoutParams(Ui.MATCH, Ui.WRAP))
+
+        return root
+    }
+
+    private fun field(hint: String, multiline: Boolean): EditText = EditText(this).apply {
+        this.hint = hint
+        setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
+        setTextColor(Ui.TEXT)
+        setHintTextColor(0xFF9AA3AF.toInt())
+        background = Ui.round(Ui.CARD, dpf(10), Ui.LINE, dp(1))
+        setPadding(dp(14), dp(11), dp(14), dp(11))
+        if (multiline) {
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE
+            minLines = 3
+            gravity = Gravity.TOP
+            setLineSpacing(dp(3).toFloat(), 1f)
+        } else {
+            inputType = InputType.TYPE_CLASS_TEXT
+            setSingleLine(true)
+        }
+    }
+
+    private fun smallField(hint: String, value: String, lines: Int = 1): EditText = EditText(this).apply {
+        this.hint = hint
+        setText(value)
+        setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+        setTextColor(Ui.TEXT)
+        setHintTextColor(0xFF9AA3AF.toInt())
+        background = Ui.round(0xFFF7F8FA.toInt(), dpf(8), Ui.LINE, dp(1))
+        setPadding(dp(9), dp(7), dp(9), dp(7))
+        inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE
+        minLines = lines
+        gravity = Gravity.TOP
+    }
+
+    private fun miniButton(label: String, onClick: () -> Unit): TextView =
+        Ui.text(this, label, 12f, Ui.SUB, true).apply {
+            background = Ui.round(0xFFF2F4F7.toInt(), dpf(8), Ui.LINE, dp(1))
+            setPadding(dp(9), dp(5), dp(9), dp(5))
+            setOnClickListener { onClick() }
+        }
+
+    private fun paintChips() {
+        for ((name, chip) in chips) {
+            val on = name == category
+            chip.background = if (on) Ui.round(Ui.ACCENT, dpf(20)) else Ui.round(Ui.CARD, dpf(20), Ui.LINE, dp(1))
+            chip.setTextColor(if (on) Color.WHITE else Ui.SUB)
+        }
+    }
+
+    // ------------------------------------------------------------------ 기존 값
+
+    private fun loadExisting() {
+        val e: LogEntry = db.get(entryId) ?: return
+        isBuiltin = e.isBuiltin
+        page = e.page
+        keywords = e.keywords
+        sortOrder = e.sortOrder
+        category = e.category
+        date = e.date
+        titleEt.setText(e.title)
+        symptomEt.setText(e.symptom)
+        causeEt.setText(e.cause)
+        actionEt.setText(e.action)
+        memoEt.setText(e.memo)
+
+        blocks.clear()
+        val loaded = ArrayList<Pair<Int, Block>>()
+        db.photos(entryId).forEach { loaded += it.sortOrder to Block.Photo(it.id, it.isAsset, it.path, it.caption) }
+        db.tables(entryId).forEach { t ->
+            loaded += t.pos to Block.Table(t.title, t.hasHeader, ArrayList(t.cells.map { row -> ArrayList(row) }))
+        }
+        loaded.sortedBy { it.first }.forEach { blocks += it.second }
+        paintChips()
+    }
+
+    private fun today(): String = SimpleDateFormat("yyyy-MM-dd", Locale.KOREA).format(Date())
+
+    private fun renderDate() {
+        dateTv.text = if (date.isBlank()) "날짜 선택" else Ui.fmtDate(date)
+    }
+
+    private fun pickDate() {
+        val cal = Calendar.getInstance()
+        if (date.length >= 10) {
+            runCatching { cal.time = SimpleDateFormat("yyyy-MM-dd", Locale.KOREA).parse(date)!! }
+        }
+        DatePickerDialog(
+            this,
+            { _, y, m, d ->
+                date = String.format(Locale.KOREA, "%04d-%02d-%02d", y, m + 1, d)
+                renderDate()
+            },
+            cal.get(Calendar.YEAR), cal.get(Calendar.MONTH), cal.get(Calendar.DAY_OF_MONTH)
+        ).show()
+    }
+
+    // ------------------------------------------------------------------ 블록 그리기
+
+    private fun renderBlocks() {
+        blocksBox.removeAllViews()
+        if (blocks.isEmpty()) {
+            blocksBox.addView(
+                Ui.text(this, "촬영·갤러리로 사진을 붙이면 사진 아래에 설명을 적을 수 있고, ＋표로 표를 넣을 수 있습니다.", 12f, Ui.SUB),
+                LinearLayout.LayoutParams(Ui.MATCH, Ui.WRAP).apply { topMargin = dp(10) }
+            )
+            return
+        }
+        blocks.forEachIndexed { index, block ->
+            val view = when (block) {
+                is Block.Photo -> photoEditor(block, index)
+                is Block.Table -> tableEditor(block, index)
+            }
+            blocksBox.addView(view, LinearLayout.LayoutParams(Ui.MATCH, Ui.WRAP).apply { topMargin = dp(10) })
+        }
+    }
+
+    private fun photoEditor(block: Block.Photo, index: Int): View {
+        val card = Ui.card(this)
+        card.setPadding(dp(10), dp(10), dp(10), dp(8))
+
+        val top = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.TOP
+        }
+        val thumb = ImageView(this).apply {
+            scaleType = ImageView.ScaleType.CENTER_CROP
+            background = Ui.round(0xFFE9EDF2.toInt(), dpf(8))
+            clipToOutline = true
+        }
+        val bmp = ImageStore.loadBitmap(this, block.isAsset, block.path, 320)
+        if (bmp != null) thumb.setImageBitmap(bmp)
+        top.addView(thumb, LinearLayout.LayoutParams(dp(76), dp(76)).apply { rightMargin = dp(10) })
+
+        val caption = smallField("이 사진 설명 — 이러이러해서 이렇게 했다", block.caption, 3)
+        caption.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+            override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+            override fun afterTextChanged(s: Editable?) {
+                block.caption = s?.toString() ?: ""
+            }
+        })
+        top.addView(caption, LinearLayout.LayoutParams(0, Ui.WRAP, 1f))
+        card.addView(top, LinearLayout.LayoutParams(Ui.MATCH, Ui.WRAP))
+
+        val controls = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        controls.addView(miniButton("↑") { move(index, -1) })
+        controls.addView(miniButton("↓") { move(index, 1) }, LinearLayout.LayoutParams(Ui.WRAP, Ui.WRAP).apply { leftMargin = dp(5) })
+        controls.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
+        controls.addView(miniButton("사진 삭제") { removePhotoBlock(block) })
+        card.addView(controls, LinearLayout.LayoutParams(Ui.MATCH, Ui.WRAP).apply { topMargin = dp(8) })
+        return card
+    }
+
+    private fun tableEditor(block: Block.Table, index: Int): View {
+        val card = Ui.card(this)
+        card.setPadding(dp(10), dp(10), dp(10), dp(8))
+
+        val head = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val title = smallField("표 제목 (예: 장비별 IP)", block.title, 1)
+        title.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+            override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+            override fun afterTextChanged(s: Editable?) {
+                block.title = s?.toString() ?: ""
+            }
+        })
+        head.addView(title, LinearLayout.LayoutParams(0, Ui.WRAP, 1f))
+        head.addView(miniButton("표 삭제") { removeTableBlock(block) },
+            LinearLayout.LayoutParams(Ui.WRAP, Ui.WRAP).apply { leftMargin = dp(6) })
+        card.addView(head, LinearLayout.LayoutParams(Ui.MATCH, Ui.WRAP))
+
+        val scroller = android.widget.HorizontalScrollView(this)
+        val grid = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        block.cells.forEachIndexed { r, row ->
+            val rowView = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+            val isHead = block.hasHeader && r == 0
+            for (c in 0 until maxOf(row.size, 1)) {
+                val cell = EditText(this).apply {
+                    setText(row.getOrNull(c) ?: "")
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+                    setTextColor(Ui.TEXT)
+                    setSingleLine(true)
+                    setPadding(dp(7), dp(6), dp(7), dp(6))
+                    background = Ui.round(
+                        if (isHead) Ui.alpha(Ui.ACCENT, 0.09f) else Color.WHITE,
+                        0f, Ui.LINE, dp(1)
+                    )
+                    if (isHead) typeface = Typeface.DEFAULT_BOLD
+                    addTextChangedListener(object : TextWatcher {
+                        override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, d: Int) {}
+                        override fun onTextChanged(s: CharSequence?, a: Int, b: Int, d: Int) {}
+                        override fun afterTextChanged(s: Editable?) {
+                            if (r < block.cells.size && c < block.cells[r].size) {
+                                block.cells[r][c] = s?.toString() ?: ""
+                            }
+                        }
+                    })
+                }
+                rowView.addView(cell, LinearLayout.LayoutParams(dp(108), Ui.WRAP))
+            }
+            grid.addView(rowView, LinearLayout.LayoutParams(Ui.WRAP, Ui.WRAP))
+        }
+        scroller.addView(grid)
+        card.addView(scroller, LinearLayout.LayoutParams(Ui.MATCH, Ui.WRAP).apply { topMargin = dp(8) })
+
+        val controls = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        controls.addView(miniButton("행 ＋") { resize(block, +1, 0) })
+        controls.addView(miniButton("행 －") { resize(block, -1, 0) }, LinearLayout.LayoutParams(Ui.WRAP, Ui.WRAP).apply { leftMargin = dp(5) })
+        controls.addView(miniButton("열 ＋") { resize(block, 0, +1) }, LinearLayout.LayoutParams(Ui.WRAP, Ui.WRAP).apply { leftMargin = dp(5) })
+        controls.addView(miniButton("열 －") { resize(block, 0, -1) }, LinearLayout.LayoutParams(Ui.WRAP, Ui.WRAP).apply { leftMargin = dp(5) })
+        controls.addView(miniButton(if (block.hasHeader) "머리글 끔" else "머리글 켬") {
+            block.hasHeader = !block.hasHeader
+            renderBlocks()
+        }, LinearLayout.LayoutParams(Ui.WRAP, Ui.WRAP).apply { leftMargin = dp(5) })
+        card.addView(controls, LinearLayout.LayoutParams(Ui.MATCH, Ui.WRAP).apply { topMargin = dp(8) })
+
+        val order = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        order.addView(miniButton("↑") { move(index, -1) })
+        order.addView(miniButton("↓") { move(index, 1) }, LinearLayout.LayoutParams(Ui.WRAP, Ui.WRAP).apply { leftMargin = dp(5) })
+        order.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
+        order.addView(Ui.text(this, "${block.cells.size}행 × ${block.cells.maxOfOrNull { it.size } ?: 0}열", 11f, Ui.SUB))
+        card.addView(order, LinearLayout.LayoutParams(Ui.MATCH, Ui.WRAP).apply { topMargin = dp(6) })
+        return card
+    }
+
+    private fun move(index: Int, delta: Int) {
+        val target = index + delta
+        if (index !in blocks.indices || target !in blocks.indices) return
+        val b = blocks.removeAt(index)
+        blocks.add(target, b)
+        renderBlocks()
+    }
+
+    private fun resize(block: Block.Table, dRows: Int, dCols: Int) {
+        val nowRows = block.cells.size
+        val nowCols = block.cells.maxOfOrNull { it.size } ?: 0
+        val rows = (nowRows + dRows).coerceIn(1, 40)
+        val cols = (nowCols + dCols).coerceIn(1, 8)
+        if (rows == nowRows && cols == nowCols) return
+        val resized = LogTable.resize(block.cells, rows, cols)
+        block.cells.clear()
+        resized.forEach { block.cells += ArrayList(it) }
+        renderBlocks()
+    }
+
+    private fun addTable() {
+        val cells = ArrayList<MutableList<String>>()
+        cells += mutableListOf("항목", "값", "비고")
+        cells += mutableListOf("", "", "")
+        cells += mutableListOf("", "", "")
+        blocks += Block.Table("", true, cells)
+        renderBlocks()
+        blocksBox.post {
+            val sv = blocksBox.parent?.parent as? ScrollView
+            sv?.fullScroll(View.FOCUS_DOWN)
+        }
+    }
+
+    private fun removePhotoBlock(block: Block.Photo) {
+        if (block.dbId > 0L) removedPhotoIds += block.dbId
+        else {
+            runCatching { File(ImageStore.photosDir(this), block.path).delete() }
+            newFiles.remove(block.path)
+        }
+        val i = blocks.indexOfFirst { it === block }
+        if (i >= 0) blocks.removeAt(i)
+        renderBlocks()
+    }
+
+    private fun removeTableBlock(block: Block.Table) {
+        AlertDialog.Builder(this, android.R.style.Theme_Material_Light_Dialog_Alert)
+            .setMessage("이 표를 지울까요?")
+            .setPositiveButton("지우기") { _, _ ->
+                val j = blocks.indexOfFirst { it === block }
+                if (j >= 0) blocks.removeAt(j)
+                renderBlocks()
+            }
+            .setNegativeButton("취소", null)
+            .show()
+    }
+
+    // ------------------------------------------------------------------ 사진 넣기
+
+    private fun shoot() {
+        val dir = File(cacheDir, "camera").apply { mkdirs() }
+        val f = File(dir, "cam_${System.currentTimeMillis()}.jpg")
+        cameraFile = f
+        val uri = FileProvider.getUriForFile(this, "$packageName.fileprovider", f)
+        try {
+            takePicture.launch(uri)
+        } catch (t: Throwable) {
+            toast("카메라를 열 수 없습니다")
+            cameraFile = null
+        }
+    }
+
+    private fun importUris(uris: List<Uri>) {
+        busy.text = "사진 넣는 중… (${uris.size}장)"
+        Thread {
+            val names = ArrayList<String>()
+            for (u in uris) {
+                val n = ImageStore.importUri(this, u)
+                if (n != null) names += n
+            }
+            runOnUiThread {
+                for (n in names) {
+                    newFiles += n
+                    blocks += Block.Photo(0L, false, n, "")
+                }
+                busy.text = if (names.isEmpty()) "사진을 넣지 못했습니다" else ""
+                renderBlocks()
+            }
+        }.start()
+    }
+
+    private fun importFiles(files: List<File>) {
+        busy.text = "사진 넣는 중…"
+        Thread {
+            val names = ArrayList<String>()
+            for (f in files) {
+                val n = ImageStore.importFile(this, f)
+                if (n != null) names += n
+                f.delete()
+            }
+            runOnUiThread {
+                for (n in names) {
+                    newFiles += n
+                    blocks += Block.Photo(0L, false, n, "")
+                }
+                busy.text = if (names.isEmpty()) "사진을 넣지 못했습니다" else ""
+                renderBlocks()
+            }
+        }.start()
+    }
+
+    // ------------------------------------------------------------------ 저장
+
+    private fun save() {
+        val title = titleEt.text.toString().trim()
+        if (title.isEmpty()) {
+            toast("제목을 입력해 주세요")
+            titleEt.requestFocus()
+            return
+        }
+
+        val entry = LogEntry(
+            id = entryId,
+            title = title,
+            category = category,
+            date = date,
+            symptom = symptomEt.text.toString().trim(),
+            cause = causeEt.text.toString().trim(),
+            action = actionEt.text.toString().trim(),
+            memo = memoEt.text.toString().trim(),
+            keywords = keywords,
+            page = page,
+            isBuiltin = isBuiltin,
+            sortOrder = sortOrder
+        )
+
+        val id: Long = if (entryId > 0L) {
+            db.update(entry)
+            entryId
+        } else {
+            db.insert(entry)
+        }
+        if (id <= 0L) {
+            toast("저장하지 못했습니다")
+            return
+        }
+
+        removedPhotoIds.forEach { db.deletePhoto(it) }
+        val tables = ArrayList<LogTable>()
+        blocks.forEachIndexed { index, block ->
+            when (block) {
+                is Block.Photo -> {
+                    if (block.dbId > 0L) {
+                        db.updatePhoto(block.dbId, block.caption, index)
+                    } else {
+                        val pid = db.addPhoto(id, block.isAsset, block.path, block.caption)
+                        db.updatePhoto(pid, block.caption, index)
+                    }
+                }
+                is Block.Table -> tables += LogTable(
+                    entryId = id,
+                    title = block.title.trim(),
+                    pos = index,
+                    hasHeader = block.hasHeader,
+                    cells = block.cells
+                )
+            }
+        }
+        db.replaceTables(id, tables)
+        newFiles.clear()
+
+        setResult(RESULT_OK, Intent().putExtra(EXTRA_ID, id))
+        finish()
+    }
+
+    private fun askCancel() {
+        val dirty = titleEt.text.toString().isNotBlank()
+        if (!dirty) {
+            cancel()
+            return
+        }
+        AlertDialog.Builder(this, android.R.style.Theme_Material_Light_Dialog_Alert)
+            .setMessage("저장하지 않고 나갈까요?")
+            .setPositiveButton("나가기") { _, _ -> cancel() }
+            .setNegativeButton("계속 쓰기", null)
+            .show()
+    }
+
+    private fun cancel() {
+        newFiles.forEach { runCatching { File(ImageStore.photosDir(this), it).delete() } }
+        newFiles.clear()
+        setResult(RESULT_CANCELED)
+        finish()
+    }
+
+    private fun toast(msg: String) {
+        Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
+    }
+
+    override fun onBackPressed() {
+        askCancel()
+    }
+}

@@ -1,0 +1,17 @@
+# Gradle
+.gradle/
+build/
+app/build/
+local.properties
+
+# 시험 도구
+.robo-home/
+
+# IDE
+.idea/
+*.iml
+.DS_Store
+
+# 서명 키는 저장소에 넣지 않는다
+*.keystore
+*.jks

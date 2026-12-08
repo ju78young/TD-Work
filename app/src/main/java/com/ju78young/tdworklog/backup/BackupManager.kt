@@ -1,0 +1,135 @@
+package com.ju78young.tdworklog.backup
+
+import android.content.Context
+import com.ju78young.tdworklog.data.BackupFormat
+import com.ju78young.tdworklog.data.Categories
+import com.ju78young.tdworklog.data.LogDb
+import com.ju78young.tdworklog.data.LogPhoto
+import com.ju78young.tdworklog.util.ImageStore
+import java.io.BufferedInputStream
+import java.io.File
+import java.io.InputStream
+import java.io.OutputStream
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import java.util.zip.ZipEntry
+import java.util.zip.ZipInputStream
+import java.util.zip.ZipOutputStream
+
+/**
+ * 일지 전체 + 사진을 zip 하나로 내보내고 다시 불러온다.
+ * zip 구성: backup.json / photos/<파일이름>
+ */
+object BackupManager {
+
+    private const val JSON_NAME = "backup.json"
+    private const val PHOTO_PREFIX = "photos/"
+
+    data class ImportResult(val added: Int, val skipped: Int, val photos: Int)
+    fun stamp(): String = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.KOREA).format(Date())
+
+    fun suggestedFileName(): String =
+        "TD업무일지_백업_" + SimpleDateFormat("yyyyMMdd_HHmm", Locale.KOREA).format(Date()) + ".zip"
+
+    fun exportZip(ctx: Context, db: LogDb, out: OutputStream): Int {
+        val entries = db.list("", Categories.ALL)
+        val photos = entries.associate { it.id to db.photos(it.id) }
+        val tables = entries.associate { it.id to db.tables(it.id) }
+        val json = BackupFormat.toJson(entries, photos, stamp(), tables)
+
+        val zip = ZipOutputStream(out)
+        zip.putNextEntry(ZipEntry(JSON_NAME))
+        zip.write(json.toByteArray(Charsets.UTF_8))
+        zip.closeEntry()
+
+        for (list in photos.values) {
+            for (p in list) {
+                // 사진 파일이 이 기기에 실제로 있으면 담는다(없는 기본 자료 경로는 건너뜀)
+                val f = ImageStore.fileFor(ctx, p.path)
+                if (!f.exists() || f.length() == 0L) continue
+                zip.putNextEntry(ZipEntry(PHOTO_PREFIX + p.path))
+                f.inputStream().use { it.copyTo(zip) }
+                zip.closeEntry()
+            }
+        }
+        zip.finish()
+        zip.flush()
+        return entries.size
+    }
+
+    fun importZip(ctx: Context, db: LogDb, input: InputStream): ImportResult {
+        val tmp = File(ctx.cacheDir, "import_zip").apply { deleteRecursively(); mkdirs() }
+        var json: String? = null
+        try {
+            ZipInputStream(BufferedInputStream(input)).use { zin ->
+                var entry: ZipEntry? = zin.nextEntry
+                while (entry != null) {
+                    if (!entry.isDirectory) {
+                        val name = entry.name
+                        when {
+                            name == JSON_NAME -> json = zin.readBytes().toString(Charsets.UTF_8)
+                            name.startsWith(PHOTO_PREFIX) -> {
+                                val f = File(tmp, name.removePrefix(PHOTO_PREFIX))
+                                f.parentFile?.mkdirs()
+                                f.outputStream().use { zin.copyTo(it) }
+                            }
+                        }
+                    }
+                    zin.closeEntry()
+                    entry = zin.nextEntry
+                }
+            }
+
+            val parsed = BackupFormat.parse(json ?: throw IllegalStateException("backup.json 이 없습니다"))
+            val existingPages = HashSet<Int>()
+            db.list("", Categories.ALL).filter { it.isBuiltin }.forEach { existingPages += it.page }
+
+            var added = 0
+            var skipped = 0
+            var photos = 0
+
+            for (item in parsed.entries) {
+                val e = item.entry
+                if (e.isBuiltin && existingPages.contains(e.page)) {
+                    skipped++
+                    continue
+                }
+                val newId = db.insert(e)
+                if (newId <= 0) {
+                    skipped++
+                    continue
+                }
+                added++
+                for ((index, p) in item.photos.withIndex()) {
+                    // zip 안에 사진 파일이 실제로 들어 있으면 그것을 먼저 쓴다.
+                    // ("asset" 으로 적혀 있어도 파일이 동봉된 다른 기기·다른 판의 백업을 그대로 살리기 위해)
+                    val src = listOf(
+                        File(tmp, p.path.substringAfterLast('/')),
+                        File(tmp, p.path)
+                    ).firstOrNull { it.exists() && it.length() > 0L }
+                    if (src != null) {
+                        val name = uniqueName(ctx, src.name)
+                        src.copyTo(File(ImageStore.photosDir(ctx), name), overwrite = true)
+                        db.addPhoto(newId, false, name, p.caption)
+                        photos++
+                    } else if (p.isAsset) {
+                        // 앱에 원본이 없는 기본 자료 사진(파일이 zip 에 없음) — 건너뜀
+                        continue
+                    }
+                }
+                if (e.isBuiltin) existingPages += e.page
+                if (item.tables.isNotEmpty()) db.replaceTables(newId, item.tables)
+            }
+            return ImportResult(added, skipped, photos)
+        } finally {
+            tmp.deleteRecursively()
+        }
+    }
+
+    private fun uniqueName(ctx: Context, name: String): String {
+        val dir = ImageStore.photosDir(ctx)
+        if (!File(dir, name).exists()) return name
+        return "r_${System.currentTimeMillis()}_$name"
+    }
+}
