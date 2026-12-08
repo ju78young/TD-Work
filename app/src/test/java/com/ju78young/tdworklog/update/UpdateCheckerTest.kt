@@ -21,7 +21,7 @@ class UpdateCheckerTest {
           "body": "PDF 내보내기와 표 정리를 넣었습니다.",
           "assets": [
             {"name": "notes.txt", "size": 120, "browser_download_url": "https://github.com/x/y/releases/download/v1.0.1/notes.txt"},
-            {"name": "TD-Work-Log-v1.0.1.apk", "size": 24117248, "browser_download_url": "https://github.com/ju78young/TD-Work-Log/releases/download/v1.0.1/TD-Work-Log-v1.0.1.apk"}
+            {"name": "TD-Work-v1.0.1.apk", "size": 24117248, "browser_download_url": "https://github.com/ju78young/TD-Work/releases/download/v1.0.1/TD-Work-v1.0.1.apk"}
           ]
         }
     """.trimIndent()
@@ -29,7 +29,7 @@ class UpdateCheckerTest {
     @Test
     fun `기본 주소는 GitHub 최신 릴리즈 API 다`() {
         assertEquals(
-            "https://api.github.com/repos/ju78young/TD-Work-Log/releases/latest",
+            "https://api.github.com/repos/ju78young/TD-Work/releases/latest",
             UpdateChecker.GITHUB_URL
         )
     }
@@ -40,11 +40,11 @@ class UpdateCheckerTest {
         assertEquals(10001, info.versionCode)
         assertEquals("1.0.1", info.versionName)
         assertEquals(
-            "https://github.com/ju78young/TD-Work-Log/releases/download/v1.0.1/TD-Work-Log-v1.0.1.apk",
+            "https://github.com/ju78young/TD-Work/releases/download/v1.0.1/TD-Work-v1.0.1.apk",
             info.apkUrl
         )
         assertEquals(24117248L, info.size)
-        assertEquals("TD-Work-Log-v1.0.1.apk", info.apkFileName)
+        assertEquals("TD-Work-v1.0.1.apk", info.apkFileName)
         assertTrue(info.notes.contains("PDF"))
     }
 

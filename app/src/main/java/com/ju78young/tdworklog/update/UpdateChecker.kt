@@ -21,7 +21,7 @@ data class UpdateInfo(
  * 앱 업데이트 확인.
  *
  * 기본값은 GitHub 공개 저장소의 최신 릴리즈 API 다.
- * https://api.github.com/repos/ju78young/TD-Work-Log/releases/latest
+ * https://api.github.com/repos/ju78young/TD-Work/releases/latest
  * → `tag_name`(예: v1.0.1)과 `assets` 의 APK(`browser_download_url`)를 읽는다.
  *
  * 설정에서 주소를 바꾸면 예전 형식의 version.json 도 읽는다.
@@ -29,8 +29,8 @@ data class UpdateInfo(
  */
 object UpdateChecker {
 
-    const val GITHUB_URL = "https://api.github.com/repos/ju78young/TD-Work-Log/releases/latest"
-    const val GITHUB_RELEASES_PAGE = "https://github.com/ju78young/TD-Work-Log/releases"
+    const val GITHUB_URL = "https://api.github.com/repos/ju78young/TD-Work/releases/latest"
+    const val GITHUB_RELEASES_PAGE = "https://github.com/ju78young/TD-Work/releases"
 
     fun parse(json: String): UpdateInfo? {
         return try {

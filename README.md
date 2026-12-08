@@ -47,7 +47,7 @@
 
 ## 설치
 
-1. [Releases](https://github.com/ju78young/TD-Work-Log/releases) 에서 `TD-Work-Log-v…apk` 를 내려받습니다.
+1. [Releases](https://github.com/ju78young/TD-Work/releases) 에서 `TD-Work-v…apk` 를 내려받습니다.
 2. 폰에서 열어 설치합니다(처음 한 번 "출처를 알 수 없는 앱" 허용 필요).
 3. 안드로이드 8.0(API 26) 이상.
 
@@ -55,7 +55,7 @@
 
 ## 자동 업데이트
 
-- 앱을 열면 GitHub 최신 릴리즈(`https://api.github.com/repos/ju78young/TD-Work-Log/releases/latest`)를 조용히 확인합니다(1시간에 한 번).
+- 앱을 열면 GitHub 최신 릴리즈(`https://api.github.com/repos/ju78young/TD-Work/releases/latest`)를 조용히 확인합니다(1시간에 한 번).
 - 새 태그(예: `v1.0.1`)가 있으면 변경 내용과 함께 `지금 업데이트` / `나중에` 를 묻고,
   `지금 업데이트` 를 누르면 릴리즈의 `.apk` 를 진행률과 함께 내려받아 설치 화면을 띄웁니다.
 - 설정 화면에는 **현재 버전**과 `업데이트 확인` 버튼만 있습니다.
