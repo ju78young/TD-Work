@@ -150,6 +150,43 @@ class PdfExportTest {
         assertTrue(PdfExporter(ctx, db).exportEntry(9999, File(outDir, "x.pdf")) == null)
     }
 
+    @Test
+    fun `한 페이지 사진 장수를 고르면 그만큼 모아서 놓는다`() {
+        val id = newEntry("사진 네 장", "사진 배치 시험")
+        repeat(4) { i -> db.addPhoto(id, false, jpeg("grid_$i.jpg"), "사진 ${i + 1} 설명") }
+
+        val one = PdfExporter(ctx, db, 1).exportEntry(id, File(outDir, "per1.pdf"))!!
+        val two = PdfExporter(ctx, db, 2).exportEntry(id, File(outDir, "per2.pdf"))!!
+        val four = PdfExporter(ctx, db, 4).exportEntry(id, File(outDir, "per4.pdf"))!!
+        val six = PdfExporter(ctx, db, 6).exportEntry(id, File(outDir, "per6.pdf"))!!
+
+        // 1장씩이면 사진 쪽이 4쪽, 2장이면 2쪽, 4·6장이면 1쪽 (+ 본문 첫 쪽)
+        assertEquals("1장 배치 쪽 수", 5, one.pages)
+        assertEquals("2장 배치 쪽 수", 3, two.pages)
+        assertEquals("4장 배치 쪽 수", 2, four.pages)
+        assertEquals("6장 배치 쪽 수", 2, six.pages)
+        assertEquals(one.pages, pageCount(File(outDir, "per1.pdf")))
+        assertEquals(four.pages, pageCount(File(outDir, "per4.pdf")))
+        assertTrue("1장 배치가 4장 배치보다 커야 한다", one.file.length() > four.file.length())
+    }
+
+    @Test
+    fun `일반 파일 첨부가 PDF 목록으로 들어간다`() {
+        val id = newEntry("첨부가 있는 일지", "첨부 목록 시험")
+        db.addAttachment(id, "장비도면_최종.pdf", "application/pdf", 1_234_567L, "장비도면_최종.pdf")
+        db.addAttachment(id, "결과보고.hwp", "application/x-hwp", 45_678L, "결과보고.hwp")
+
+        val lines = PdfExporter.attachmentLines(db.attachments(id))
+        assertEquals(2, lines.size)
+        assertTrue(lines[0], lines[0].contains("1. 장비도면_최종.pdf") && lines[0].contains("1.2 MB"))
+        assertTrue(lines[1], lines[1].contains("2. 결과보고.hwp") && lines[1].contains("45 KB"))
+
+        val out = File(outDir, "attach.pdf")
+        val result = PdfExporter(ctx, db).exportEntry(id, out)!!
+        assertTrue(out.length() > 2_000)
+        assertEquals(result.pages, pageCount(out))
+    }
+
     /** 만든 PDF 를 다시 열어 쪽 수를 센다(열 수 없으면 PDF 안의 쪽 객체를 센다) */
     private fun pageCount(file: File): Int {
         try {

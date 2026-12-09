@@ -9,10 +9,18 @@ data class BackupPhoto(
     val caption: String
 )
 
+data class BackupAttachment(
+    val name: String,
+    val mime: String,
+    val size: Long,
+    val path: String
+)
+
 data class BackupEntry(
     val entry: LogEntry,
     val photos: List<BackupPhoto>,
-    val tables: List<LogTable> = emptyList()
+    val tables: List<LogTable> = emptyList(),
+    val attachments: List<BackupAttachment> = emptyList()
 )
 
 data class BackupFile(
@@ -26,17 +34,20 @@ data class BackupFile(
  *
  * 기본 자료의 사진은 앱에 원본이 들어 있으므로 zip 에 또 넣지 않고 asset 경로만 적는다.
  * 사용자가 찍거나 고른 사진은 "file" 로 적고 zip 의 photos/ 안에 담는다.
+ * 일반 파일 첨부는 "attachments" 목록으로 적고 zip 의 attachments/ 안에 담는다.
+ * v1(사진·표만) 백업도 그대로 읽는다 — 없는 항목은 빈 목록으로 본다.
  */
 object BackupFormat {
 
     const val APP_TAG = "TD 업무일지"
-    const val VERSION = 1
+    const val VERSION = 2
 
     fun toJson(
         entries: List<LogEntry>,
         photos: Map<Long, List<LogPhoto>>,
         exportedAt: String,
-        tables: Map<Long, List<LogTable>> = emptyMap()
+        tables: Map<Long, List<LogTable>> = emptyMap(),
+        attachments: Map<Long, List<LogAttachment>> = emptyMap()
     ): String {
         val root = JSONObject()
         root.put("app", APP_TAG)
@@ -84,6 +95,17 @@ object BackupFormat {
                 ta.put(to)
             }
             o.put("tables", ta)
+
+            val fa = JSONArray()
+            for (f in attachments[e.id].orEmpty()) {
+                val fo = JSONObject()
+                fo.put("name", f.name)
+                fo.put("mime", f.mime)
+                fo.put("size", f.size)
+                fo.put("path", f.path)
+                fa.put(fo)
+            }
+            o.put("attachments", fa)
             arr.put(o)
         }
         root.put("entries", arr)
@@ -122,9 +144,27 @@ object BackupFormat {
                     file.isNotEmpty() -> list += BackupPhoto(false, file, po.optString("caption"))
                 }
             }
-            entries += BackupEntry(entry, list, parseTables(o))
+            entries += BackupEntry(entry, list, parseTables(o), parseAttachments(o))
         }
         return BackupFile(root.optInt("version", VERSION), root.optString("exportedAt"), entries)
+    }
+
+    private fun parseAttachments(o: JSONObject): List<BackupAttachment> {
+        val out = ArrayList<BackupAttachment>()
+        val fa = o.optJSONArray("attachments") ?: return out
+        for (i in 0 until fa.length()) {
+            val fo = fa.optJSONObject(i) ?: continue
+            val name = fo.optString("name", "")
+            val path = fo.optString("path", name)
+            if (name.isBlank() && path.isBlank()) continue
+            out += BackupAttachment(
+                name = if (name.isBlank()) path.substringAfterLast('/') else name,
+                mime = fo.optString("mime", ""),
+                size = fo.optLong("size", 0L),
+                path = if (path.isBlank()) name else path
+            )
+        }
+        return out
     }
 
     private fun parseTables(o: JSONObject): List<LogTable> {

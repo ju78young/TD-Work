@@ -8,6 +8,9 @@ import com.ju78young.tdworklog.data.Categories
 import com.ju78young.tdworklog.data.LogDb
 import com.ju78young.tdworklog.data.LogEntry
 import com.ju78young.tdworklog.data.LogTable
+import com.ju78young.tdworklog.pdf.PdfSave
+import com.ju78young.tdworklog.util.AttachmentStore
+import com.ju78young.tdworklog.util.FileOpener
 import com.ju78young.tdworklog.util.ImageStore
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -42,6 +45,13 @@ class AppFlowTest {
         ctx = ApplicationProvider.getApplicationContext()
         LogDb.resetForTest()
         db = LogDb.get(ctx)
+        // Robolectric 은 시험마다 앱 폴더가 바뀌는데 androidx FileProvider 는 경로 표를 정적으로 캐시한다.
+        // 실제 기기에는 없는 문제라 시험에서만 비운다(다른 시험이 먼저 FileProvider 를 썼을 때 대비).
+        runCatching {
+            val f = androidx.core.content.FileProvider::class.java.getDeclaredField("sCache")
+            f.isAccessible = true
+            (f.get(null) as? MutableMap<*, *>)?.clear()
+        }
     }
 
     @After
@@ -235,5 +245,40 @@ class AppFlowTest {
     fun `빈 상태에서도 메인·작성 화면이 뜬다`() {
         assertNotNull(Robolectric.buildActivity(MainActivity::class.java).setup().get())
         assertNotNull(Robolectric.buildActivity(EditActivity::class.java).setup().get())
+    }
+
+    @Test
+    fun `첨부가 있는 일지의 상세·수정 화면이 정상으로 뜨고 파일을 지킬 수 있다`() {
+        val id = db.insert(LogEntry(title = "첨부 화면 시험", category = "기타", date = "2026-12-10"))
+        val src = File(ctx.cacheDir, "ui.pdf").apply { writeBytes(ByteArray(1200) { 1 }) }
+        val imported = AttachmentStore.importFile(ctx, src, "현장사진정리.pdf")!!
+        db.addAttachment(id, imported.name, imported.mime, imported.size, imported.path)
+
+        assertNotNull(
+            Robolectric.buildActivity(
+                DetailActivity::class.java,
+                Intent().putExtra(DetailActivity.EXTRA_ID, id)
+            ).setup().get()
+        )
+        assertNotNull(
+            Robolectric.buildActivity(
+                EditActivity::class.java,
+                Intent().putExtra(EditActivity.EXTRA_ID, id)
+            ).setup().get()
+        )
+        assertEquals(1, db.attachments(id).size)
+    }
+
+    @Test
+    fun `PDF 저장 파일이 FileProvider 주소로 바뀐다`() {
+        // 예전 판은 file_paths.xml 에 Documents/pdf/ 가 없어 "Failed to find configured root" 로
+        // 실패했고, 그 예외를 잡아 "PDF 를 열 수 있는 앱이 없습니다" 토스트가 났다.
+        val activity = Robolectric.buildActivity(MainActivity::class.java).setup().get()
+        val file = File(PdfSave.dir(activity), "주소시험.pdf").apply { writeText("%PDF-1.4") }
+        assertTrue("PDF 저장 폴더에 파일이 없다", file.exists())
+        val uri = FileOpener.uriFor(activity, file)
+        assertEquals("content", uri.scheme)
+        assertTrue(uri.toString(), uri.toString().startsWith("content://"))
+        assertTrue(uri.toString(), uri.toString().contains("fileprovider"))
     }
 }

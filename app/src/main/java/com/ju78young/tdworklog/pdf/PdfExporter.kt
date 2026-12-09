@@ -11,6 +11,7 @@ import android.text.StaticLayout
 import android.text.TextPaint
 import android.text.TextUtils
 import com.ju78young.tdworklog.data.Categories
+import com.ju78young.tdworklog.data.LogAttachment
 import com.ju78young.tdworklog.data.LogDb
 import com.ju78young.tdworklog.data.LogEntry
 import com.ju78young.tdworklog.data.LogPhoto
@@ -21,17 +22,27 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import kotlin.math.max
+import kotlin.math.min
 
 /**
  * 일지를 PDF 로 만든다. 기기 안에서 바로(오프라인) 만든다.
  *
- * - 일지 한 건: 제목·날짜·분류, 본문 네 칸, 표, 사진(아래 설명)을 A4 한 장씩 이어 붙인다.
+ * - 일지 한 건: 제목·날짜·분류, 본문 내 칸, 표, 사진(아래 설명), 첨부 파일 목록을 A4 로 이어 붙인다.
+ * - 사진은 한 쪽에 [PdfPhotoGrid] 로 정한 수만큼 격자로 놓는다(기본 2장, 1·2·4·6장 선택).
+ *   비율을 지키고 자르지 않으며, 사진마다 설명을 아래에 붙인다.
  * - 전체: 표지 + 목차 + 일지마다 새 쪽으로 이어 한 권을 만든다.
  *
  * 글자는 안드로이드 기본 글꼴(sans-serif, 한글은 시스템 대체 글꼴)로 그려서 한글이 깨지지 않는다.
  * 쪽 나눔은 두 번 그려서 맞춘다 — 처음에는 쪽 수만 세리고, 두 번째에 "3 / 12" 처럼 전체 쪽 수를 넣어 그린다.
  */
-class PdfExporter(private val ctx: Context, private val db: LogDb) {
+class PdfExporter(
+    private val ctx: Context,
+    private val db: LogDb,
+    photosPerPage: Int = PdfPhotoGrid.DEFAULT
+) {
+
+    /** 한 쪽에 넣을 사진 수 — 1·2·4·6 중 하나 */
+    val photosPerPage: Int = PdfPhotoGrid.normalize(photosPerPage)
 
     companion object {
         const val PAGE_W = 595
@@ -53,16 +64,25 @@ class PdfExporter(private val ctx: Context, private val db: LogDb) {
         }
 
         fun stamp(): String = SimpleDateFormat("yyyyMMdd_HHmm", Locale.KOREA).format(Date())
+
+        /** PDF 본문에 인쇄할 첨부 파일 목록(번호 · 파일명 · 용량) */
+        fun attachmentLines(files: List<LogAttachment>): List<String> =
+            files.mapIndexed { i, f -> "${i + 1}. ${f.name}   (${f.sizeLabel()})" }
     }
 
     data class Result(val file: File, val pages: Int, val entries: Int)
 
-    private data class Doc(val entry: LogEntry, val photos: List<LogPhoto>, val tables: List<LogTable>)
+    private data class Doc(
+        val entry: LogEntry,
+        val photos: List<LogPhoto>,
+        val tables: List<LogTable>,
+        val files: List<LogAttachment> = emptyList()
+    )
 
     /** 일지 한 건을 PDF 로. 실패하면 null */
     fun exportEntry(entryId: Long, out: File): Result? {
         val e = db.get(entryId) ?: return null
-        return write(listOf(Doc(e, db.photos(e.id), db.tables(e.id))), out, cover = false)
+        return write(listOf(Doc(e, db.photos(e.id), db.tables(e.id), db.attachments(e.id))), out, cover = false)
     }
 
     /** 전체(또는 고른) 일지를 한 권으로. onProgress(끝난 일지 수, 전체) */
@@ -72,7 +92,7 @@ class PdfExporter(private val ctx: Context, private val db: LogDb) {
         onProgress: ((Int, Int) -> Unit)? = null
     ): Result {
         val entries = if (ids == null) db.list("", Categories.ALL) else ids.mapNotNull { db.get(it) }
-        val docs = entries.map { Doc(it, db.photos(it.id), db.tables(it.id)) }
+        val docs = entries.map { Doc(it, db.photos(it.id), db.tables(it.id), db.attachments(it.id)) }
         return write(docs, out, cover = true, onProgress = onProgress)
     }
 
@@ -372,14 +392,34 @@ class PdfExporter(private val ctx: Context, private val db: LogDb) {
                 flow(pSection, "기록", gapBefore = 10f, gapAfter = 8f)
                 var photoNo = 0
                 var tableNo = 0
+                val queue = ArrayList<LogPhoto>()
+
+                // 사진은 이어진 것끼리 묶어 한 쪽에 여러 장을 놓는다.
+                // 표가 사이에 끼면 거기서 사진 쪽을 마감한다(순서는 그대로 지킨다).
+                fun flushPhotos() {
+                    if (queue.isEmpty()) return
+                    val list = ArrayList(queue)
+                    queue.clear()
+                    photoPages(list, photoNo - list.size + 1)
+                }
+
                 for ((_, photo, table) in blocks) {
                     if (photo != null) {
                         photoNo++
-                        photoBlock(photo, photoNo)
+                        queue += photo
                     } else if (table != null) {
+                        flushPhotos()
                         tableNo++
                         tableBlock(table, tableNo)
                     }
+                }
+                flushPhotos()
+            }
+
+            if (d.files.isNotEmpty()) {
+                flow(pSection, "첨부 파일 ${d.files.size}개", gapBefore = 10f, gapAfter = 6f)
+                for (line in attachmentLines(d.files)) {
+                    flow(pBody, line, gapAfter = 1f, spacing = 1.3f)
                 }
             }
             y += 6f
@@ -393,34 +433,59 @@ class PdfExporter(private val ctx: Context, private val db: LogDb) {
 
         // -------------------------------------------------------------- 사진
 
-        private fun photoBlock(photo: LogPhoto, no: Int) {
-            val caption = photo.caption.trim().ifEmpty { "사진 $no" }
-            val own = ImageStore.bounds(ctx, photo.isAsset, photo.path)
-            var w = CONTENT_W
-            var h = if (own != null && own.first > 0) w * own.second / own.first else 160f
-            val maxH = PAGE_H - MARGIN_TOP - MARGIN_BOTTOM - 70f
-            if (h > maxH) {
-                h = maxH
-                if (own != null && own.second > 0) w = h * own.first / own.second
-            }
-            // 사진과 설명이 한 쪽에 같이 들어가게
-            val capH = pCaption.textSize * 1.4f * 2
-            if (y + h + capH > PAGE_H - MARGIN_BOTTOM) newPage()
-            val left = (PAGE_W - w) / 2f
-            if (!dry) {
-                val bmp = ImageStore.loadBitmap(ctx, photo.isAsset, photo.path, 1400)
-                val c = canvas
-                if (bmp != null && c != null) {
-                    c.drawBitmap(bmp, null, RectF(left, y, left + w, y + h), imagePaint)
-                    bmp.recycle()
-                } else if (c != null) {
-                    boxPaint.color = LINE
-                    c.drawRect(RectF(left, y, left + w, y + h), boxPaint)
-                    c.drawText("사진을 읽지 못했습니다", left + 8f, y + 20f, pCaption)
+        /**
+         * 사진 여러 장을 한 쪽에 photosPerPage 장씩 격자로 놓는다.
+         * 쪽마다 새로 시작하므로 쪽 수를 세는 단계(dry)와 그리는 단계의 배치가 같다.
+         */
+        private fun photoPages(photos: List<LogPhoto>, startNo: Int) {
+            val per = PdfPhotoGrid.normalize(photosPerPage)
+            val total = photos.size
+            photos.chunked(per).forEachIndexed { pageIndex, chunk ->
+                startPage(head)
+                val from = startNo + pageIndex * per
+                val label = if (total <= per) "사진" else "사진 $from–${from + chunk.size - 1}"
+                flow(pSection, label, gapAfter = 8f)
+
+                val top = y
+                val areaH = PAGE_H - MARGIN_BOTTOM - top
+                val cells = PdfPhotoGrid.cellRects(
+                    chunk.size, MARGIN_X, top, CONTENT_W, areaH, gapX = 12f, gapY = 14f
+                )
+                chunk.forEachIndexed { i, photo ->
+                    drawPhotoInCell(photo, from + i, cells[i])
                 }
+                // 이 쪽은 사진으로 다 썼다 — 다음 내용은 새 쪽에서
+                y = PAGE_H - MARGIN_BOTTOM
             }
-            y += h + 5f
-            flow(pCaption, caption, x = MARGIN_X, gapAfter = 12f, spacing = 1.35f)
+        }
+
+        /** 칸 안에 사진(비율 유지·가운데)과 그 아래 설명을 그린다. */
+        private fun drawPhotoInCell(photo: LogPhoto, no: Int, cell: RectF) {
+            val caption = photo.caption.trim().ifEmpty { "사진 $no" }
+            val capLayout = layout(pCaption, caption, (cell.width() - 6f).coerceAtLeast(10f), 1.3f)
+            val lineH = pCaption.textSize * 1.3f
+            val capH = min(capLayout.height.toFloat(), lineH * 2) + 4f
+            val box = RectF(cell.left, cell.top, cell.right, cell.bottom - capH)
+
+            val own = ImageStore.bounds(ctx, photo.isAsset, photo.path)
+            val fit = if (own != null) PdfPhotoGrid.fit(box, own.first, own.second) else RectF(box)
+
+            val c = canvas
+            if (!dry && c != null) {
+                val bmp = ImageStore.loadBitmap(ctx, photo.isAsset, photo.path, 1200)
+                if (bmp != null) {
+                    c.drawBitmap(bmp, null, fit, imagePaint)
+                    bmp.recycle()
+                } else {
+                    boxPaint.color = LINE
+                    c.drawRect(fit, boxPaint)
+                    c.drawText("사진을 읽지 못했습니다", fit.left + 6f, fit.top + 14f, pCaption)
+                }
+                c.save()
+                c.clipRect(cell.left, cell.bottom - capH + 1f, cell.right, cell.bottom)
+                drawLayout(capLayout, cell.left + 3f, cell.bottom - capH + 2f)
+                c.restore()
+            }
         }
 
         // -------------------------------------------------------------- 표

@@ -21,6 +21,7 @@ import com.ju78young.tdworklog.google.DriveBackup
 import com.ju78young.tdworklog.google.DriveFile
 import com.ju78young.tdworklog.google.GoogleAuth
 import com.ju78young.tdworklog.pdf.PdfExportFlow
+import com.ju78young.tdworklog.pdf.PdfPhotoGrid
 import com.ju78young.tdworklog.settings.AppPrefs
 import com.ju78young.tdworklog.ui.Ui
 import com.ju78young.tdworklog.ui.dp
@@ -124,6 +125,51 @@ class SettingsActivity : ComponentActivity() {
             LinearLayout.LayoutParams(Ui.MATCH, Ui.WRAP).apply { topMargin = dp(6) }
         )
 
+        // PDF 사진 배치 — 한 페이지에 몇 장
+        val perPageCard = Ui.card(this)
+        perPageCard.setPadding(dp(14), dp(12), dp(14), dp(12))
+        perPageCard.addView(Ui.text(this, "한 페이지에 사진", 15f, Ui.TEXT, true))
+        perPageCard.addView(
+            Ui.text(
+                this,
+                "PDF 로 저장할 때 사진을 한 쪽에 몇 장씩 놓을지 정합니다. 비율을 지키고 잘리지 않으며, 마지막에 고른 값을 기억합니다.",
+                12f, Ui.SUB
+            ).apply { setLineSpacing(dp(2).toFloat(), 1f) },
+            LinearLayout.LayoutParams(Ui.MATCH, Ui.WRAP).apply { topMargin = dp(4) }
+        )
+        val perPageRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        val perPageChips = HashMap<Int, TextView>()
+        fun paintPerPage() {
+            val now = AppPrefs.pdfPhotosPerPage(this)
+            for ((n, chip) in perPageChips) {
+                val on = n == now
+                chip.background = if (on) Ui.round(Ui.ACCENT, dpf(8)) else Ui.round(Ui.CARD, dpf(8), Ui.LINE, dp(1))
+                chip.setTextColor(if (on) android.graphics.Color.WHITE else Ui.SUB)
+            }
+        }
+        for (n in PdfPhotoGrid.COUNTS) {
+            val label = when (n) {
+                1 -> "1장"
+                2 -> "2장"
+                4 -> "4장 (2×2)"
+                else -> "6장 (2×3)"
+            }
+            val chip = Ui.text(this, label, 12f, Ui.SUB, true).apply {
+                gravity = Gravity.CENTER
+                setPadding(dp(4), dp(8), dp(4), dp(8))
+                setOnClickListener {
+                    AppPrefs.setPdfPhotosPerPage(this@SettingsActivity, n)
+                    paintPerPage()
+                    toast("한 페이지에 $label 으로 정했습니다")
+                }
+            }
+            perPageChips[n] = chip
+            perPageRow.addView(chip, LinearLayout.LayoutParams(0, Ui.WRAP, 1f).apply { rightMargin = if (n == PdfPhotoGrid.COUNTS.last()) 0 else dp(6) })
+        }
+        perPageCard.addView(perPageRow, LinearLayout.LayoutParams(Ui.MATCH, Ui.WRAP).apply { topMargin = dp(10) })
+        paintPerPage()
+        body.addView(perPageCard, LinearLayout.LayoutParams(Ui.MATCH, Ui.WRAP).apply { topMargin = dp(10) })
+
         // 구글 드라이브
         body.addView(Ui.label(this, "구글 드라이브 백업"), LinearLayout.LayoutParams(Ui.MATCH, Ui.WRAP).apply { topMargin = dp(20) })
         val driveCard = Ui.card(this)
@@ -197,7 +243,7 @@ class SettingsActivity : ComponentActivity() {
         body.addView(Ui.label(this, "기기 안 zip 백업"), LinearLayout.LayoutParams(Ui.MATCH, Ui.WRAP).apply { topMargin = dp(20) })
         body.addView(actionCard(
             "백업 내보내기 (ZIP)",
-            "일지 전체·사진·표를 zip 한 파일로 저장합니다."
+            "일지 전체·사진·표·첨부 파일을 zip 한 파일로 저장합니다. 이전 판의 사진만 있는 백업도 그대로 읽습니다."
         ) { createDoc.launch(BackupManager.suggestedFileName()) }, LinearLayout.LayoutParams(Ui.MATCH, Ui.WRAP))
         body.addView(actionCard(
             "백업 가져오기 (ZIP)",
@@ -231,8 +277,8 @@ class SettingsActivity : ComponentActivity() {
         body.addView(
             Ui.text(
                 this,
-                "· 일지와 사진은 이 기기 안에 먼저 저장되고, 구글 드라이브 백업은 내가 누를 때만 올라갑니다.\n" +
-                    "· PDF·zip 백업에는 일지 내용과 사진이 그대로 들어 있습니다. 공개 링크로 두지 마세요.\n" +
+                "· 일지와 사진·첨부 파일은 이 기기 안에 먼저 저장되고, 구글 드라이브 백업은 내가 누를 때만 올라갑니다.\n" +
+                    "· PDF·zip 백업에는 일지 내용과 사진·첨부 파일이 그대로 들어 있습니다. 공개 링크로 두지 마세요.\n" +
                     "· 앱을 지우면 앱 안의 자료도 함께 지워집니다. 지우기 전에 꼭 백업하세요.",
                 13f, Ui.SUB
             ).apply { setLineSpacing(dp(4).toFloat(), 1f) },

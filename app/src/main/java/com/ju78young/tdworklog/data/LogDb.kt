@@ -6,6 +6,7 @@ import android.database.Cursor
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
 import android.util.Log
+import com.ju78young.tdworklog.util.AttachmentStore
 import com.ju78young.tdworklog.util.ImageStore
 import java.io.File
 
@@ -24,14 +25,21 @@ class LogDb private constructor(context: Context) :
         db.execSQL(SQL_CREATE_ENTRIES)
         db.execSQL(SQL_CREATE_PHOTOS)
         db.execSQL(SQL_CREATE_TABLES)
+        db.execSQL(SQL_CREATE_ATTACHMENTS)
         db.execSQL(SQL_CREATE_INDEX)
         db.execSQL(SQL_CREATE_TABLES_INDEX)
+        db.execSQL(SQL_CREATE_ATTACHMENTS_INDEX)
         // 처음 실행은 빈 업무일지로 시작한다(앱에 담아 두는 자료 없음)
         Log.i(TAG, "최초 실행 — 빈 업무일지로 시작")
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
-        // v1 이 첫 버전이다. 이후 스키마를 바꾸면 여기에 마이그레이션을 추가한다.
+        // v1 이 첫 버전. v2 에서 일반 파일 첨부(attachments) 표가 늘었다.
+        // 기존 일지·사진·표는 그대로 두고 표만 더한다(이전 백업과 100% 호환).
+        if (oldVersion < 2) {
+            db.execSQL(SQL_CREATE_ATTACHMENTS.replace("CREATE TABLE", "CREATE TABLE IF NOT EXISTS"))
+            db.execSQL(SQL_CREATE_ATTACHMENTS_INDEX.replace("CREATE INDEX", "CREATE INDEX IF NOT EXISTS"))
+        }
         Log.i(TAG, "onUpgrade $oldVersion -> $newVersion")
     }
 
@@ -95,6 +103,28 @@ class LogDb private constructor(context: Context) :
                 sortOrder = c.getInt(5)
             )
         }
+    }
+
+    fun attachments(entryId: Long): List<LogAttachment> {
+        val out = ArrayList<LogAttachment>()
+        readableDatabase.rawQuery(
+            "SELECT id, entry_id, display_name, mime, byte_size, path, added_at FROM attachments " +
+                "WHERE entry_id = ? ORDER BY added_at, id",
+            arrayOf(entryId.toString())
+        ).use { c ->
+            while (c.moveToNext()) {
+                out += LogAttachment(
+                    id = c.getLong(0),
+                    entryId = c.getLong(1),
+                    name = c.getString(2) ?: "",
+                    mime = c.getString(3) ?: "",
+                    size = c.getLong(4),
+                    path = c.getString(5) ?: "",
+                    addedAt = c.getLong(6)
+                )
+            }
+        }
+        return out
     }
 
     fun tables(entryId: Long): List<LogTable> {
@@ -166,13 +196,16 @@ class LogDb private constructor(context: Context) :
         return writableDatabase.update("entries", values, "id = ?", arrayOf(entry.id.toString())) > 0
     }
 
-    /** 일지와 사진 행, 사진 파일까지 함께 지운다. */
+    /** 일지와 사진·표·첨부 행, 사진·첨부 파일까지 함께 지운다. */
     fun delete(id: Long) {
         val files = photos(id).filter { !it.isAsset }.map { it.path }
+        val attachFiles = attachments(id).map { it.path }
         writableDatabase.delete("photos", "entry_id = ?", arrayOf(id.toString()))
         writableDatabase.delete("tables", "entry_id = ?", arrayOf(id.toString()))
+        writableDatabase.delete("attachments", "entry_id = ?", arrayOf(id.toString()))
         writableDatabase.delete("entries", "id = ?", arrayOf(id.toString()))
         files.forEach { name -> runCatching { File(ImageStore.photosDir(appContext), name).delete() } }
+        attachFiles.forEach { name -> AttachmentStore.delete(appContext, name) }
     }
 
     fun addPhoto(entryId: Long, isAsset: Boolean, path: String, caption: String): Long {
@@ -217,6 +250,28 @@ class LogDb private constructor(context: Context) :
         }
     }
 
+    fun addAttachment(entryId: Long, name: String, mime: String, size: Long, path: String): Long {
+        val values = ContentValues().apply {
+            put("entry_id", entryId)
+            put("display_name", name)
+            put("mime", mime)
+            put("byte_size", size)
+            put("path", path)
+            put("added_at", System.currentTimeMillis())
+        }
+        return writableDatabase.insert("attachments", null, values)
+    }
+
+    /** 첨부 행과 앱 안 파일을 함께 지운다. */
+    fun deleteAttachment(attachmentId: Long) {
+        val path = readableDatabase.rawQuery(
+            "SELECT path FROM attachments WHERE id = ?",
+            arrayOf(attachmentId.toString())
+        ).use { c -> if (c.moveToFirst()) c.getString(0) ?: "" else "" }
+        writableDatabase.delete("attachments", "id = ?", arrayOf(attachmentId.toString()))
+        if (path.isNotEmpty()) AttachmentStore.delete(appContext, path)
+    }
+
     fun deletePhoto(photoId: Long) {
         val p = photo(photoId) ?: return
         writableDatabase.delete("photos", "id = ?", arrayOf(photoId.toString()))
@@ -245,7 +300,7 @@ class LogDb private constructor(context: Context) :
     companion object {
         private const val TAG = "LogDb"
         private const val DB_NAME = "td_worklog.db"
-        private const val DB_VERSION = 1
+        private const val DB_VERSION = 2
 
         const val SQL_CREATE_ENTRIES = """CREATE TABLE entries(
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -285,6 +340,18 @@ class LogDb private constructor(context: Context) :
 )"""
 
         const val SQL_CREATE_TABLES_INDEX = "CREATE INDEX idx_tables_entry ON tables(entry_id)"
+
+        const val SQL_CREATE_ATTACHMENTS = """CREATE TABLE attachments(
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    entry_id INTEGER NOT NULL,
+    display_name TEXT NOT NULL,
+    mime TEXT NOT NULL DEFAULT '',
+    byte_size INTEGER NOT NULL DEFAULT 0,
+    path TEXT NOT NULL,
+    added_at INTEGER NOT NULL DEFAULT 0
+)"""
+
+        const val SQL_CREATE_ATTACHMENTS_INDEX = "CREATE INDEX idx_attachments_entry ON attachments(entry_id)"
 
         const val BASE_SELECT = "SELECT e.id, e.title, e.category, e.log_date, e.symptom, e.cause, " +
             "e.action, e.memo, e.keywords, e.page_no, e.is_builtin, e.sort_order, e.updated_at, " +

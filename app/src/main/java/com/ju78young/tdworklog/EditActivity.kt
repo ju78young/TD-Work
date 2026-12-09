@@ -24,12 +24,14 @@ import androidx.activity.ComponentActivity
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.FileProvider
 import com.ju78young.tdworklog.data.Categories
+import com.ju78young.tdworklog.data.LogAttachment
 import com.ju78young.tdworklog.data.LogDb
 import com.ju78young.tdworklog.data.LogEntry
 import com.ju78young.tdworklog.data.LogTable
 import com.ju78young.tdworklog.ui.Ui
 import com.ju78young.tdworklog.ui.dp
 import com.ju78young.tdworklog.ui.dpf
+import com.ju78young.tdworklog.util.AttachmentStore
 import com.ju78young.tdworklog.util.ImageStore
 import java.io.File
 import java.text.SimpleDateFormat
@@ -39,7 +41,8 @@ import java.util.Locale
 
 /**
  * 새 일지 작성 · 기존 일지 수정.
- * 사진은 「사진 + 하단 설명」 블록으로, 표는 칸을 직접 고치는 표 블록으로 붙인다.
+ * 사진은 「사진 + 하단 설명」 블록으로, 표는 칸을 직접 고치는 표 블록으로,
+ * 일반 파일(PDF·HWP·DOCX 등)은 이름·용량을 보여 주는 첨부 블록으로 붙인다.
  */
 class EditActivity : ComponentActivity() {
 
@@ -59,6 +62,15 @@ class EditActivity : ComponentActivity() {
             var title: String,
             var hasHeader: Boolean,
             val cells: MutableList<MutableList<String>>
+        ) : Block()
+
+        /** 일반 파일 첨부 — dbId 가 0 이면 아직 저장하지 않은 새 파일 */
+        data class File(
+            val dbId: Long,
+            val name: String,
+            val mime: String,
+            val size: Long,
+            val path: String
         ) : Block()
     }
 
@@ -83,7 +95,9 @@ class EditActivity : ComponentActivity() {
     private val chips = HashMap<String, TextView>()
     private val blocks = ArrayList<Block>()
     private val removedPhotoIds = ArrayList<Long>()
+    private val removedAttachmentIds = ArrayList<Long>()
     private val newFiles = ArrayList<String>()
+    private val newAttachmentPaths = ArrayList<String>()
     private var cameraFile: File? = null
 
     private val takePicture = registerForActivityResult(ActivityResultContracts.TakePicture()) { ok ->
@@ -95,6 +109,13 @@ class EditActivity : ComponentActivity() {
     private val pickImages =
         registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris: List<Uri> ->
             if (uris.isNotEmpty()) importUris(uris)
+        }
+
+    /** 문서 선택기 — PDF·HWP·DOCX·XLSX·TXT·ZIP 등 아무 파일이나
+     *  (기기 파일 앱이 형식을 잘못 알려 주는 경우가 있어 전체 형식으로 연다) */
+    private val pickAttachment =
+        registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
+            if (uri != null) importAttachment(uri)
         }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -206,6 +227,15 @@ class EditActivity : ComponentActivity() {
         }, LinearLayout.LayoutParams(0, Ui.WRAP, 1f).apply { leftMargin = dp(4) })
         form.addView(buttons, LinearLayout.LayoutParams(Ui.MATCH, Ui.WRAP).apply { topMargin = dp(2) })
 
+        form.addView(Ui.button(this, "📎 파일 첨부 (PDF·HWP·DOCX·XLSX·TXT·ZIP)", Ui.alpha(Ui.ACCENT, 0.10f), Ui.ACCENT).apply {
+            gravity = Gravity.CENTER
+            setOnClickListener { pickAttachment.launch(arrayOf("*/*")) }
+        }, LinearLayout.LayoutParams(Ui.MATCH, Ui.WRAP).apply { topMargin = dp(8) })
+        form.addView(
+            Ui.text(this, "고른 파일은 원본 이름·확장자 그대로 앱 안에 복사되고, 상세 화면에서 바로 열거나 공유할 수 있습니다.", 12f, Ui.SUB),
+            LinearLayout.LayoutParams(Ui.MATCH, Ui.WRAP).apply { topMargin = dp(5) }
+        )
+
         busy = Ui.text(this, "", 12f, Ui.SUB)
         form.addView(busy, LinearLayout.LayoutParams(Ui.MATCH, Ui.WRAP).apply { topMargin = dp(6) })
 
@@ -283,6 +313,12 @@ class EditActivity : ComponentActivity() {
         db.tables(entryId).forEach { t ->
             loaded += t.pos to Block.Table(t.title, t.hasHeader, ArrayList(t.cells.map { row -> ArrayList(row) }))
         }
+        // 첨부는 사진·표 뒤에 붙인다(첨부에는 자리(pos) 개념이 없어 목록 끝에 모인다)
+        var attachIndex = loaded.size
+        db.attachments(entryId).forEach { a ->
+            loaded += (1000 + attachIndex) to Block.File(a.id, a.name, a.mime, a.size, a.path)
+            attachIndex++
+        }
         loaded.sortedBy { it.first }.forEach { blocks += it.second }
         paintChips()
     }
@@ -323,6 +359,7 @@ class EditActivity : ComponentActivity() {
             val view = when (block) {
                 is Block.Photo -> photoEditor(block, index)
                 is Block.Table -> tableEditor(block, index)
+                is Block.File -> attachmentEditor(block)
             }
             blocksBox.addView(view, LinearLayout.LayoutParams(Ui.MATCH, Ui.WRAP).apply { topMargin = dp(10) })
         }
@@ -368,8 +405,7 @@ class EditActivity : ComponentActivity() {
         return card
     }
 
-    private fun tableEditor(block: Block.Table, index: Int): View {
-        val card = Ui.card(this)
+    private fun tableEditor(block: Block.Table, index: Int): View {        val card = Ui.card(this)
         card.setPadding(dp(10), dp(10), dp(10), dp(8))
 
         val head = LinearLayout(this).apply {
@@ -449,6 +485,35 @@ class EditActivity : ComponentActivity() {
         return card
     }
 
+    /** 첨부 파일 한 건 — 이름·용량을 보여 주고 지울 수 있다. */
+    private fun attachmentEditor(block: Block.File): View {
+        val card = Ui.card(this)
+        card.setPadding(dp(10), dp(10), dp(10), dp(10))
+
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        row.addView(
+            Ui.text(this, "📎", 18f, Ui.SUB).apply { setPadding(0, 0, dp(8), 0) },
+            LinearLayout.LayoutParams(Ui.WRAP, Ui.WRAP)
+        )
+        val info = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        info.addView(Ui.text(this, block.name, 14f, Ui.TEXT, true).apply {
+            maxLines = 2
+            setLineSpacing(dp(2).toFloat(), 1f)
+        })
+        info.addView(
+            Ui.text(this, "${LogAttachment.typeLabelOf(block.name, block.mime)} · ${LogAttachment.formatSize(block.size)}", 11f, Ui.SUB),
+            LinearLayout.LayoutParams(Ui.MATCH, Ui.WRAP).apply { topMargin = dp(3) }
+        )
+        row.addView(info, LinearLayout.LayoutParams(0, Ui.WRAP, 1f))
+        row.addView(miniButton("삭제") { removeAttachmentBlock(block) },
+            LinearLayout.LayoutParams(Ui.WRAP, Ui.WRAP).apply { leftMargin = dp(8) })
+        card.addView(row, LinearLayout.LayoutParams(Ui.MATCH, Ui.WRAP))
+        return card
+    }
+
     private fun move(index: Int, delta: Int) {
         val target = index + delta
         if (index !in blocks.indices || target !in blocks.indices) return
@@ -493,12 +558,28 @@ class EditActivity : ComponentActivity() {
         renderBlocks()
     }
 
-    private fun removeTableBlock(block: Block.Table) {
-        AlertDialog.Builder(this, android.R.style.Theme_Material_Light_Dialog_Alert)
+    private fun removeTableBlock(block: Block.Table) {        AlertDialog.Builder(this, android.R.style.Theme_Material_Light_Dialog_Alert)
             .setMessage("이 표를 지울까요?")
             .setPositiveButton("지우기") { _, _ ->
                 val j = blocks.indexOfFirst { it === block }
                 if (j >= 0) blocks.removeAt(j)
+                renderBlocks()
+            }
+            .setNegativeButton("취소", null)
+            .show()
+    }
+
+    private fun removeAttachmentBlock(block: Block.File) {
+        AlertDialog.Builder(this, android.R.style.Theme_Material_Light_Dialog_Alert)
+            .setMessage("「${block.name}」 첨부를 지울까요?")
+            .setPositiveButton("지우기") { _, _ ->
+                if (block.dbId > 0L) removedAttachmentIds += block.dbId
+                else {
+                    AttachmentStore.delete(this, block.path)
+                    newAttachmentPaths.remove(block.path)
+                }
+                val i = blocks.indexOfFirst { it === block }
+                if (i >= 0) blocks.removeAt(i)
                 renderBlocks()
             }
             .setNegativeButton("취소", null)
@@ -539,8 +620,7 @@ class EditActivity : ComponentActivity() {
         }.start()
     }
 
-    private fun importFiles(files: List<File>) {
-        busy.text = "사진 넣는 중…"
+    private fun importFiles(files: List<File>) {        busy.text = "사진 넣는 중…"
         Thread {
             val names = ArrayList<String>()
             for (f in files) {
@@ -555,6 +635,32 @@ class EditActivity : ComponentActivity() {
                 }
                 busy.text = if (names.isEmpty()) "사진을 넣지 못했습니다" else ""
                 renderBlocks()
+            }
+        }.start()
+    }
+
+    // ------------------------------------------------------------------ 파일 첨부
+
+    /** 고른 일반 파일을 앱 전용 첨부 폴더(filesDir/attachments)로 복사한다. */
+    private fun importAttachment(uri: Uri) {
+        busy.text = "파일 넣는 중…"
+        Thread {
+            val imported = AttachmentStore.importUri(this, uri)
+            runOnUiThread {
+                if (imported == null) {
+                    busy.text = ""
+                    toast("파일을 넣지 못했습니다")
+                    renderBlocks()
+                    return@runOnUiThread
+                }
+                newAttachmentPaths += imported.path
+                blocks += Block.File(0L, imported.name, imported.mime, imported.size, imported.path)
+                busy.text = ""
+                renderBlocks()
+                blocksBox.post {
+                    val sv = blocksBox.parent?.parent as? ScrollView
+                    sv?.fullScroll(View.FOCUS_DOWN)
+                }
             }
         }.start()
     }
@@ -614,10 +720,17 @@ class EditActivity : ComponentActivity() {
                     hasHeader = block.hasHeader,
                     cells = block.cells
                 )
+                is Block.File -> {
+                    if (block.dbId <= 0L) {
+                        db.addAttachment(id, block.name, block.mime, block.size, block.path)
+                    }
+                }
             }
         }
+        removedAttachmentIds.forEach { db.deleteAttachment(it) }
         db.replaceTables(id, tables)
         newFiles.clear()
+        newAttachmentPaths.clear()
 
         setResult(RESULT_OK, Intent().putExtra(EXTRA_ID, id))
         finish()
@@ -639,6 +752,8 @@ class EditActivity : ComponentActivity() {
     private fun cancel() {
         newFiles.forEach { runCatching { File(ImageStore.photosDir(this), it).delete() } }
         newFiles.clear()
+        newAttachmentPaths.forEach { AttachmentStore.delete(this, it) }
+        newAttachmentPaths.clear()
         setResult(RESULT_CANCELED)
         finish()
     }

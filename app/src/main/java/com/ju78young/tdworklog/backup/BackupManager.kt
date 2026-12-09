@@ -5,6 +5,7 @@ import com.ju78young.tdworklog.data.BackupFormat
 import com.ju78young.tdworklog.data.Categories
 import com.ju78young.tdworklog.data.LogDb
 import com.ju78young.tdworklog.data.LogPhoto
+import com.ju78young.tdworklog.util.AttachmentStore
 import com.ju78young.tdworklog.util.ImageStore
 import java.io.BufferedInputStream
 import java.io.File
@@ -18,15 +19,17 @@ import java.util.zip.ZipInputStream
 import java.util.zip.ZipOutputStream
 
 /**
- * 일지 전체 + 사진을 zip 하나로 내보내고 다시 불러온다.
- * zip 구성: backup.json / photos/<파일이름>
+ * 일지 전체 + 사진 + 표 + 첨부 파일을 zip 하나로 내보내고 다시 불러온다.
+ * zip 구성: backup.json / photos/<파일이름> / attachments/<파일이름>
+ * 사진·첨부가 없는 v1(사진만) 백업도 그대로 읽는다.
  */
 object BackupManager {
 
     private const val JSON_NAME = "backup.json"
     private const val PHOTO_PREFIX = "photos/"
+    private const val ATTACH_PREFIX = "attachments/"
 
-    data class ImportResult(val added: Int, val skipped: Int, val photos: Int)
+    data class ImportResult(val added: Int, val skipped: Int, val photos: Int, val files: Int = 0)
     fun stamp(): String = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.KOREA).format(Date())
 
     fun suggestedFileName(): String =
@@ -36,7 +39,8 @@ object BackupManager {
         val entries = db.list("", Categories.ALL)
         val photos = entries.associate { it.id to db.photos(it.id) }
         val tables = entries.associate { it.id to db.tables(it.id) }
-        val json = BackupFormat.toJson(entries, photos, stamp(), tables)
+        val attachments = entries.associate { it.id to db.attachments(it.id) }
+        val json = BackupFormat.toJson(entries, photos, stamp(), tables, attachments)
 
         val zip = ZipOutputStream(out)
         zip.putNextEntry(ZipEntry(JSON_NAME))
@@ -50,6 +54,16 @@ object BackupManager {
                 if (!f.exists() || f.length() == 0L) continue
                 zip.putNextEntry(ZipEntry(PHOTO_PREFIX + p.path))
                 f.inputStream().use { it.copyTo(zip) }
+                zip.closeEntry()
+            }
+        }
+
+        for (list in attachments.values) {
+            for (f in list) {
+                val src = AttachmentStore.fileFor(ctx, f.path)
+                if (!src.exists() || src.length() == 0L) continue
+                zip.putNextEntry(ZipEntry(ATTACH_PREFIX + f.path))
+                src.inputStream().use { it.copyTo(zip) }
                 zip.closeEntry()
             }
         }
@@ -74,6 +88,11 @@ object BackupManager {
                                 f.parentFile?.mkdirs()
                                 f.outputStream().use { zin.copyTo(it) }
                             }
+                            name.startsWith(ATTACH_PREFIX) -> {
+                                val f = File(tmp, name.removePrefix(ATTACH_PREFIX))
+                                f.parentFile?.mkdirs()
+                                f.outputStream().use { zin.copyTo(it) }
+                            }
                         }
                     }
                     zin.closeEntry()
@@ -88,6 +107,7 @@ object BackupManager {
             var added = 0
             var skipped = 0
             var photos = 0
+            var files = 0
 
             for (item in parsed.entries) {
                 val e = item.entry
@@ -120,8 +140,26 @@ object BackupManager {
                 }
                 if (e.isBuiltin) existingPages += e.page
                 if (item.tables.isNotEmpty()) db.replaceTables(newId, item.tables)
+
+                // 일반 파일 첨부 — zip 안의 attachments/ 파일을 꺼내 원래 이름으로 되돌린다.
+                for (a in item.attachments) {
+                    val src = listOf(
+                        File(tmp, a.path),
+                        File(tmp, a.path.substringAfterLast('/'))
+                    ).firstOrNull { it.exists() && it.length() > 0L }
+                    if (src == null) continue
+                    val restored = AttachmentStore.importFile(ctx, src, a.name) ?: continue
+                    db.addAttachment(
+                        newId,
+                        if (a.name.isBlank()) restored.name else a.name,
+                        if (a.mime.isBlank()) restored.mime else a.mime,
+                        if (a.size > 0) a.size else restored.size,
+                        restored.path
+                    )
+                    files++
+                }
             }
-            return ImportResult(added, skipped, photos)
+            return ImportResult(added, skipped, photos, files)
         } finally {
             tmp.deleteRecursively()
         }

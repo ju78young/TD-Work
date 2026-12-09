@@ -2,8 +2,18 @@
 <paths>
     <cache-path name="camera" path="camera/" />
     <cache-path name="updates" path="updates/" />
+    <!-- 공유용 ZIP(제목_날짜.zip)을 잠시 두는 곳 -->
+    <cache-path name="share" path="share/" />
     <files-path name="photos" path="photos/" />
+    <files-path name="attachments" path="attachments/" />
     <files-path name="backup" path="backup/" />
     <files-path name="pdf_internal" path="pdf/" />
+    <!--
+         PDF 는 기본으로 getExternalFilesDir(DIRECTORY_DOCUMENTS)/pdf/ 에 만든다.
+         이 경로는 …/files/Documents/pdf/ 이므로 Documents/pdf/ 로 잡아야 한다.
+         (pdf/ 로만 잡으면 FileProvider 가 "Failed to find configured root" 로 실패해
+          저장한 PDF 를 열 때마다 "열 수 있는 앱이 없습니다" 토스트가 났다)
+    -->
+    <external-files-path name="pdf_documents" path="Documents/pdf/" />
     <external-files-path name="pdf" path="pdf/" />
 </paths>

@@ -1,6 +1,7 @@
 package com.ju78young.tdworklog.settings
 
 import android.content.Context
+import com.ju78young.tdworklog.pdf.PdfPhotoGrid
 import com.ju78young.tdworklog.update.UpdateChecker
 
 /** 설정값 — 마지막 업데이트 확인 시각, 구글 클라이언트 */
@@ -34,5 +35,13 @@ object AppPrefs {
 
     fun setClientSecret(ctx: Context, value: String) {
         p(ctx).edit().putString("google_client_secret", value.trim()).apply()
+    }
+
+    /** PDF 한 쪽에 넣을 사진 수 — 1·2·4·6, 기본 2장. 마지막으로 고른 값을 기억한다. */
+    fun pdfPhotosPerPage(ctx: Context): Int =
+        PdfPhotoGrid.normalize(p(ctx).getInt("pdf_photos_per_page", PdfPhotoGrid.DEFAULT))
+
+    fun setPdfPhotosPerPage(ctx: Context, count: Int) {
+        p(ctx).edit().putInt("pdf_photos_per_page", PdfPhotoGrid.normalize(count)).apply()
     }
 }

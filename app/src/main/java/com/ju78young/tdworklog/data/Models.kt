@@ -1,5 +1,7 @@
 package com.ju78young.tdworklog.data
 
+import java.util.Locale
+
 /** 일지 한 건. 기본 자료(isBuiltin)는 PDF 쪽 번호(page)를 갖는다. */
 data class LogEntry(
     val id: Long = 0L,
@@ -44,6 +46,44 @@ data class LogPhoto(
     val caption: String = "",
     val sortOrder: Int = 0
 )
+
+/**
+ * 일반 파일 첨부(PDF·HWP·DOCX·XLSX·TXT·ZIP 등).
+ * path 는 filesDir/attachments/ 안에 원본 파일명 그대로(중복이면 뒤에 번호) 복사해 둔 이름이다.
+ */
+data class LogAttachment(
+    val id: Long = 0L,
+    val entryId: Long = 0L,
+    val name: String = "",
+    val mime: String = "",
+    val size: Long = 0L,
+    val path: String = "",
+    val addedAt: Long = 0L
+) {
+    /** 화면·PDF 에 쓰는 용량 표기 */
+    fun sizeLabel(): String = formatSize(size)
+
+    /** 목록에 함께 보여 줄 짧은 형식 이름 (PDF · HWP …) */
+    fun typeLabel(): String = typeLabelOf(name, mime)
+
+    companion object {
+        fun formatSize(bytes: Long): String = when {
+            bytes >= 1024L * 1024L * 1024L -> String.format(Locale.KOREA, "%.1f GB", bytes / 1073741824.0)
+            bytes >= 1024L * 1024L -> String.format(Locale.KOREA, "%.1f MB", bytes / 1048576.0)
+            bytes >= 1024L -> String.format(Locale.KOREA, "%.0f KB", bytes / 1024.0)
+            else -> "$bytes B"
+        }
+
+        fun extensionOf(name: String): String =
+            name.substringAfterLast('.', "").trim().uppercase(Locale.KOREA).take(5)
+
+        fun typeLabelOf(name: String, mime: String): String {
+            val ext = extensionOf(name)
+            if (ext.isNotEmpty()) return ext
+            return mime.substringAfterLast('/').uppercase(Locale.KOREA).take(8).ifEmpty { "파일" }
+        }
+    }
+}
 
 /**
  * 표 블록. 칸 값은 2차원 배열 그대로 JSON 문자열로 저장한다.

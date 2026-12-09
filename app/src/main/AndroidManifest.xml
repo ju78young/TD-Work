@@ -10,6 +10,30 @@
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
 
+    <!--
+         안드로이드 11(API 30) 부터는 앱이 다른 앱을 "볼 수" 있는 대상을 여기에 밝혀야 한다.
+         이 선언이 없으면 저장한 PDF·첨부 파일을 열거나 보낼 때
+         "PDF 를 열 수 있는 앱이 없습니다" 처럼 보이고 선택창이 비어 버린다.
+    -->
+    <queries>
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <data android:mimeType="application/pdf" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.SEND" />
+            <data android:mimeType="application/pdf" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <data android:mimeType="*/*" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.SEND" />
+            <data android:mimeType="*/*" />
+        </intent>
+    </queries>
+
     <application
         android:allowBackup="true"
         android:icon="@mipmap/ic_launcher"

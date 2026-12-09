@@ -14,6 +14,7 @@ import android.widget.TextView
 import androidx.activity.ComponentActivity
 import androidx.activity.result.contract.ActivityResultContracts
 import com.ju78young.tdworklog.data.Categories
+import com.ju78young.tdworklog.data.LogAttachment
 import com.ju78young.tdworklog.data.LogDb
 import com.ju78young.tdworklog.data.LogEntry
 import com.ju78young.tdworklog.data.LogPhoto
@@ -22,6 +23,8 @@ import com.ju78young.tdworklog.pdf.PdfExportFlow
 import com.ju78young.tdworklog.ui.Ui
 import com.ju78young.tdworklog.ui.dp
 import com.ju78young.tdworklog.ui.dpf
+import com.ju78young.tdworklog.util.AttachmentStore
+import com.ju78young.tdworklog.util.FileOpener
 import com.ju78young.tdworklog.util.ImageStore
 
 class DetailActivity : ComponentActivity() {
@@ -134,6 +137,7 @@ class DetailActivity : ComponentActivity() {
         addSection("메모", entry.memo)
 
         addBlocks(entry)
+        addAttachments(entry)
 
         if (entry.isBuiltin && entry.keywords.isNotBlank()) {
             content.addView(Ui.label(this, "장비 표기 (도면 라벨 · 검색용)"),
@@ -271,6 +275,100 @@ class DetailActivity : ComponentActivity() {
         return box
     }
 
+    // ------------------------------------------------------------------ 첨부 파일
+
+    /**
+     * 일반 파일 첨부 목록 — 이름·종류·용량을 보여 주고,
+     * 누르면 외부 앱(FileProvider + createChooser)으로 열린다. 공유·삭제도 여기서.
+     */
+    private fun addAttachments(entry: LogEntry) {
+        val files = db.attachments(entry.id)
+        if (files.isEmpty()) return
+
+        content.addView(
+            Ui.label(this, "첨부 파일 · ${files.size}개"),
+            LinearLayout.LayoutParams(Ui.MATCH, Ui.WRAP).apply { topMargin = dp(24) }
+        )
+        content.addView(
+            Ui.text(this, "파일 이름을 누르면 엽니다.", 11f, Ui.SUB),
+            LinearLayout.LayoutParams(Ui.MATCH, Ui.WRAP).apply { topMargin = dp(2) }
+        )
+        for (a in files) {
+            content.addView(
+                attachmentRow(a),
+                LinearLayout.LayoutParams(Ui.MATCH, Ui.WRAP).apply { topMargin = dp(8) }
+            )
+        }
+    }
+
+    private fun attachmentRow(a: LogAttachment): View {
+        val card = Ui.card(this)
+        card.setPadding(dp(12), dp(10), dp(10), dp(10))
+
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setOnClickListener { openAttachment(a) }
+        }
+
+        // 종류 배지 (PDF · HWP · DOCX …)
+        val badge = Ui.pill(this, a.typeLabel(), Ui.ACCENT)
+        row.addView(badge, LinearLayout.LayoutParams(Ui.WRAP, Ui.WRAP).apply { rightMargin = dp(10) })
+
+        val info = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        info.addView(Ui.text(this, a.name, 14f, Ui.TEXT, true).apply {
+            maxLines = 2
+            setLineSpacing(dp(2).toFloat(), 1f)
+        })
+        info.addView(
+            Ui.text(this, a.sizeLabel(), 11f, Ui.SUB),
+            LinearLayout.LayoutParams(Ui.MATCH, Ui.WRAP).apply { topMargin = dp(2) }
+        )
+        row.addView(info, LinearLayout.LayoutParams(0, Ui.WRAP, 1f))
+
+        val share = Ui.text(this, "공유", 13f, Ui.ACCENT, true).apply {
+            setPadding(dp(8), dp(8), dp(6), dp(8))
+            setOnClickListener { shareAttachment(a) }
+        }
+        row.addView(share, LinearLayout.LayoutParams(Ui.WRAP, Ui.WRAP))
+
+        val del = Ui.text(this, "삭제", 13f, Ui.RED, true).apply {
+            setPadding(dp(6), dp(8), dp(4), dp(8))
+            setOnClickListener { confirmDeleteAttachment(a) }
+        }
+        row.addView(del, LinearLayout.LayoutParams(Ui.WRAP, Ui.WRAP))
+
+        card.addView(row, LinearLayout.LayoutParams(Ui.MATCH, Ui.WRAP))
+        return card
+    }
+
+    private fun attachmentFile(a: LogAttachment) = AttachmentStore.fileFor(this, a.path)
+
+    private fun openAttachment(a: LogAttachment) {
+        val mime = a.mime.ifBlank { AttachmentStore.mimeFor(a.name) }
+        if (!FileOpener.open(this, attachmentFile(a), mime, "${a.typeLabel()} 열기")) {
+            // 열 앱이 없으면 공유로 안내한다
+            FileOpener.share(this, attachmentFile(a), mime, "${a.name} 보내기")
+        }
+    }
+
+    private fun shareAttachment(a: LogAttachment) {
+        val mime = a.mime.ifBlank { AttachmentStore.mimeFor(a.name) }
+        FileOpener.share(this, attachmentFile(a), mime, "${a.name} 보내기")
+    }
+
+    private fun confirmDeleteAttachment(a: LogAttachment) {
+        AlertDialog.Builder(this, android.R.style.Theme_Material_Light_Dialog_Alert)
+            .setTitle("첨부 삭제")
+            .setMessage("「${a.name}」을(를) 지울까요?\n앱 안에 복사해 둔 파일도 함께 지워집니다.")
+            .setPositiveButton("삭제") { _, _ ->
+                db.deleteAttachment(a.id)
+                render()
+            }
+            .setNegativeButton("취소", null)
+            .show()
+    }
+
     private fun openViewer(index: Int) {
         startActivity(
             Intent(this, ViewerActivity::class.java)
@@ -283,7 +381,7 @@ class DetailActivity : ComponentActivity() {
         val entry: LogEntry = db.get(entryId) ?: return
         AlertDialog.Builder(this, android.R.style.Theme_Material_Light_Dialog_Alert)
             .setTitle("일지 삭제")
-            .setMessage("「${entry.title}」을(를) 삭제할까요?\n붙인 사진도 함께 지워집니다.")
+            .setMessage("「${entry.title}」을(를) 삭제할까요?\n붙인 사진과 첨부 파일도 함께 지워집니다.")
             .setPositiveButton("삭제") { _, _ ->
                 db.delete(entryId)
                 finish()
