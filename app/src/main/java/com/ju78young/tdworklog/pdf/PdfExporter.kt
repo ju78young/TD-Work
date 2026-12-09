@@ -384,12 +384,19 @@ class PdfExporter(
             section("조치 · 내용", e.action)
             section("메모", e.memo)
 
+            // 첨부 목록은 본문 쪽 아래에 먼저 인쇄한다(사진 뒤에 두면 첨부만 있는 빈 쪽이 생긴다).
+            if (d.files.isNotEmpty()) {
+                flow(pSection, "첨부 파일 ${d.files.size}개", gapBefore = 10f, gapAfter = 6f)
+                for (line in attachmentLines(d.files)) {
+                    flow(pBody, line, gapAfter = 1f, spacing = 1.3f)
+                }
+            }
+
             val blocks = ArrayList<Triple<Int, LogPhoto?, LogTable?>>()
             d.photos.forEach { blocks += Triple(it.sortOrder, it, null) }
             d.tables.forEach { blocks += Triple(it.pos, null, it) }
             blocks.sortBy { it.first }
             if (blocks.isNotEmpty()) {
-                flow(pSection, "기록", gapBefore = 10f, gapAfter = 8f)
                 var photoNo = 0
                 var tableNo = 0
                 val queue = ArrayList<LogPhoto>()
@@ -415,13 +422,6 @@ class PdfExporter(
                 }
                 flushPhotos()
             }
-
-            if (d.files.isNotEmpty()) {
-                flow(pSection, "첨부 파일 ${d.files.size}개", gapBefore = 10f, gapAfter = 6f)
-                for (line in attachmentLines(d.files)) {
-                    flow(pBody, line, gapAfter = 1f, spacing = 1.3f)
-                }
-            }
             y += 6f
         }
 
@@ -433,18 +433,24 @@ class PdfExporter(
 
         // -------------------------------------------------------------- 사진
 
+        /** 쪽 아래 이만큼은 남아야 사진을 이어서 놓는다(모자라면 새 쪽) */
+        private val minPhotoArea = 220f
+
         /**
-         * 사진 여러 장을 한 쪽에 photosPerPage 장씩 격자로 놓는다.
-         * 쪽마다 새로 시작하므로 쪽 수를 세는 단계(dry)와 그리는 단계의 배치가 같다.
+         * 사진 여러 장을 photosPerPage 장씩 격자로 놓는다.
+         * 첫 묶음은 본문 아래 남은 자리가 충분하면 그 자리에 이어 놓고(빈 쪽을 줄인다),
+         * 모자라거나 두 번째 묶음부터는 새 쪽에서 시작한다.
+         * 쪽 나눔이 y 값만으로 정해져 쪽 수를 세는 단계(dry)와 그리는 단계의 배치가 같다.
          */
         private fun photoPages(photos: List<LogPhoto>, startNo: Int) {
             val per = PdfPhotoGrid.normalize(photosPerPage)
             val total = photos.size
             photos.chunked(per).forEachIndexed { pageIndex, chunk ->
-                startPage(head)
+                val roomLeft = PAGE_H - MARGIN_BOTTOM - y
+                if (pageIndex > 0 || roomLeft < minPhotoArea) startPage(head) else y += 12f
                 val from = startNo + pageIndex * per
                 val label = if (total <= per) "사진" else "사진 $from–${from + chunk.size - 1}"
-                flow(pSection, label, gapAfter = 8f)
+                flow(pSection, label, gapAfter = 6f)
 
                 val top = y
                 val areaH = PAGE_H - MARGIN_BOTTOM - top
@@ -483,7 +489,9 @@ class PdfExporter(
                 }
                 c.save()
                 c.clipRect(cell.left, cell.bottom - capH + 1f, cell.right, cell.bottom)
-                drawLayout(capLayout, cell.left + 3f, cell.bottom - capH + 2f)
+                // 사진 바로 아래에 설명을 붙인다(사진이 작아도 설명이 떨어져 보이지 않게)
+                val capTop = min(fit.bottom + 4f, cell.bottom - capH + 2f)
+                drawLayout(capLayout, cell.left + 3f, capTop)
                 c.restore()
             }
         }
