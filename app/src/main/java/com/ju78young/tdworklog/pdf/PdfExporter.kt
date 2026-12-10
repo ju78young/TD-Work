@@ -433,8 +433,12 @@ class PdfExporter(
 
         // -------------------------------------------------------------- 사진
 
-        /** 쪽 아래 이만큼은 남아야 사진을 이어서 놓는다(모자라면 새 쪽) */
-        private val minPhotoArea = 220f
+        /**
+         * 쪽 아래 이만큼은 남아야 사진을 이어서 놓는다(모자라면 새 쪽).
+         * 격자 줄 수만큼 더 넉넉히 잡아, 6장을 좁은 자리에 우겨 넣어 사진이 손톱만 해지는 일을 막는다.
+         */
+        private fun minPhotoArea(count: Int): Float =
+            max(180f, 100f * PdfPhotoGrid.rows(count))
 
         /**
          * 사진 여러 장을 photosPerPage 장씩 격자로 놓는다.
@@ -447,7 +451,7 @@ class PdfExporter(
             val total = photos.size
             photos.chunked(per).forEachIndexed { pageIndex, chunk ->
                 val roomLeft = PAGE_H - MARGIN_BOTTOM - y
-                if (pageIndex > 0 || roomLeft < minPhotoArea) startPage(head) else y += 12f
+                if (pageIndex > 0 || roomLeft < minPhotoArea(chunk.size)) startPage(head) else y += 12f
                 val from = startNo + pageIndex * per
                 val label = if (total <= per) "사진" else "사진 $from–${from + chunk.size - 1}"
                 flow(pSection, label, gapAfter = 6f)
