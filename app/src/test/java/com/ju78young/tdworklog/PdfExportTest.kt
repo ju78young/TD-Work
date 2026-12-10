@@ -161,9 +161,10 @@ class PdfExportTest {
         val six = PdfExporter(ctx, db, 6).exportEntry(id, File(outDir, "per6.pdf"))!!
 
         // 본문이 짧아 첫 사진은 본문 쪽 아래에 붙는다.
-        // 1장씩이면 사진 3장이 더 붙어 4쪽, 2장이면 2쪽, 4·6장이면 한 쪽에 다 들어간다.
+        // 1장씩이면 4쪽, 2장이면 본문 아래 자리가 좁아 두 번째 묶음이 새 쪽으로 가 3쪽,
+        // 4·6장이면 한 쪽에 다 들어간다.
         assertEquals("1장 배치 쪽 수", 4, one.pages)
-        assertEquals("2장 배치 쪽 수", 2, two.pages)
+        assertEquals("2장 배치 쪽 수", 3, two.pages)
         assertEquals("4장 배치 쪽 수", 1, four.pages)
         assertEquals("6장 배치 쪽 수", 1, six.pages)
         assertTrue("장수가 적을수록 쪽이 많아야 한다", one.pages > two.pages && two.pages >= four.pages)

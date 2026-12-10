@@ -29,7 +29,7 @@ import kotlin.math.min
  *
  * - 일지 한 건: 제목·날짜·분류, 본문 내 칸, 표, 사진(아래 설명), 첨부 파일 목록을 A4 로 이어 붙인다.
  * - 사진은 한 쪽에 [PdfPhotoGrid] 로 정한 수만큼 격자로 놓는다(기본 2장, 1·2·4·6장 선택).
- *   비율을 지키고 자르지 않으며, 사진마다 설명을 아래에 붙인다.
+ *   2장은 좌우로 나란히 놓아 페이지 폭을 꽉 채우고, 비율을 지켜 자르지 않으며, 사진마다 설명을 아래에 붙인다.
  * - 전체: 표지 + 목차 + 일지마다 새 쪽으로 이어 한 권을 만든다.
  *
  * 글자는 안드로이드 기본 글꼴(sans-serif, 한글은 시스템 대체 글꼴)로 그려서 한글이 깨지지 않는다.
@@ -51,6 +51,12 @@ class PdfExporter(
         private const val MARGIN_TOP = 54f
         private const val MARGIN_BOTTOM = 50f
         private const val CONTENT_W = PAGE_W - 2 * MARGIN_X
+
+        /** 줄 간격 — 본문이 빼빼해 보이지 않게 넉넉히 */
+        private const val LINE_SPACING = 1.40f
+
+        /** 사진 설명 줄 간격 */
+        private const val CAPTION_SPACING = 1.35f
 
         private val TEXT = 0xFF14181F.toInt()
         private val SUB = 0xFF5F6B7A.toInt()
@@ -78,6 +84,9 @@ class PdfExporter(
         val tables: List<LogTable>,
         val files: List<LogAttachment> = emptyList()
     )
+
+    /** 사진 설명 한 장 — 그릴 레이아웃과 실제로 잡아 둘 높이(최대 2줄) */
+    private data class Caption(val layout: StaticLayout, val height: Float)
 
     /** 일지 한 건을 PDF 로. 실패하면 null */
     fun exportEntry(entryId: Long, out: File): Result? {
@@ -134,17 +143,18 @@ class PdfExporter(
         private var y = MARGIN_TOP
         private var head = ""
 
-        private val pTitle = paint(20f, TEXT, true)
-        private val pCover = paint(30f, TEXT, true)
-        private val pCoverSub = paint(12f, SUB)
-        private val pSub = paint(11f, TEXT, true)
-        private val pBody = paint(10.5f, TEXT)
-        private val pMeta = paint(9f, SUB)
-        private val pCaption = paint(8.5f, SUB)
-        private val pCell = paint(8.6f, TEXT)
-        private val pCellHead = paint(8.6f, TEXT, true)
-        private val pFoot = paint(8f, SUB)
-        private val pSection = paint(8.5f, ACCENT, true)
+        // 글자는 A4·폰 화면 어디서나 시원하게 읽히도록 넉넉히 잡는다(본문 11.5pt).
+        private val pTitle = paint(21f, TEXT, true)
+        private val pCover = paint(31f, TEXT, true)
+        private val pCoverSub = paint(13f, SUB)
+        private val pSub = paint(13f, TEXT, true)
+        private val pBody = paint(11.5f, TEXT)
+        private val pMeta = paint(10f, SUB)
+        private val pCaption = paint(9.5f, SUB)
+        private val pCell = paint(9.5f, TEXT)
+        private val pCellHead = paint(9.5f, TEXT, true)
+        private val pFoot = paint(8.5f, SUB)
+        private val pSection = paint(10f, ACCENT, true)
 
         private val linePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = LINE
@@ -205,7 +215,7 @@ class PdfExporter(
             if (y + h > PAGE_H - MARGIN_BOTTOM) newPage()
         }
 
-        private fun layout(tp: TextPaint, text: String, width: Float, spacing: Float = 1.32f): StaticLayout =
+        private fun layout(tp: TextPaint, text: String, width: Float, spacing: Float = LINE_SPACING): StaticLayout =
             StaticLayout.Builder.obtain(text, 0, text.length, tp, max(1f, width).toInt())
                 .setLineSpacing(0f, spacing)
                 .setIncludePad(false)
@@ -229,7 +239,7 @@ class PdfExporter(
             width: Float = CONTENT_W,
             gapAfter: Float = 0f,
             gapBefore: Float = 0f,
-            spacing: Float = 1.32f
+            spacing: Float = LINE_SPACING
         ) {
             val text = raw.trim()
             if (text.isEmpty()) return
@@ -428,61 +438,79 @@ class PdfExporter(
         private fun section(label: String, body: String) {
             if (body.isBlank()) return
             flow(pSection, label, gapBefore = 12f, gapAfter = 4f)
-            flow(pBody, body, gapAfter = 2f, spacing = 1.4f)
+            flow(pBody, body, gapAfter = 2f, spacing = LINE_SPACING + 0.1f)
         }
 
         // -------------------------------------------------------------- 사진
 
-        /**
-         * 쪽 아래 이만큼은 남아야 사진을 이어서 놓는다(모자라면 새 쪽).
-         * 격자 줄 수만큼 더 넉넉히 잡아, 6장을 좁은 자리에 우겨 넣어 사진이 손톱만 해지는 일을 막는다.
-         */
-        private fun minPhotoArea(count: Int): Float =
-            max(180f, 100f * PdfPhotoGrid.rows(count))
+        private fun captionFor(photo: LogPhoto, no: Int, cellW: Float): Caption {
+            val text = photo.caption.trim().ifEmpty { "사진 $no" }
+            val lay = layout(pCaption, text, (cellW - 6f).coerceAtLeast(10f), CAPTION_SPACING)
+            val lineH = pCaption.textSize * CAPTION_SPACING
+            return Caption(lay, min(lay.height.toFloat(), lineH * 2) + 4f)
+        }
 
         /**
          * 사진 여러 장을 photosPerPage 장씩 격자로 놓는다.
-         * 첫 묶음은 본문 아래 남은 자리가 충분하면 그 자리에 이어 놓고(빈 쪽을 줄인다),
-         * 모자라거나 두 번째 묶음부터는 새 쪽에서 시작한다.
+         * 장수와 사진 비율에 따라 좌우(2×1)·상하(1×2)·2×2·2×3 중 알맞은 배치를 고르고,
+         * 격자 높이는 사진이 꽉 차는 만큼만 쓴다(아래 빈 공간 없이).
+         * 본문 아래 남은 자리가 새 쪽 못잖게 넓으면 그 자리에 이어 놓고(빈 쪽을 줄인다),
+         * 좁아서 사진이 작아질 상황이면 새 쪽에서 시작한다.
          * 쪽 나눔이 y 값만으로 정해져 쪽 수를 세는 단계(dry)와 그리는 단계의 배치가 같다.
          */
         private fun photoPages(photos: List<LogPhoto>, startNo: Int) {
             val per = PdfPhotoGrid.normalize(photosPerPage)
             val total = photos.size
             photos.chunked(per).forEachIndexed { pageIndex, chunk ->
-                val roomLeft = PAGE_H - MARGIN_BOTTOM - y
-                if (pageIndex > 0 || roomLeft < minPhotoArea(chunk.size)) startPage(head) else y += 12f
                 val from = startNo + pageIndex * per
                 val label = if (total <= per) "사진" else "사진 $from–${from + chunk.size - 1}"
-                flow(pSection, label, gapAfter = 6f)
+                val labelH = pSection.textSize * LINE_SPACING + 7f
+
+                // 사진 비율(가로/세로)로 배치를 고르고, 칸 폭·설명 높이로 격자 높이를 정한다
+                val sizes = chunk.map { ImageStore.bounds(ctx, it.isAsset, it.path) }
+                val aspects = sizes.map { b ->
+                    if (b != null && b.second > 0) b.first.toFloat() / b.second else 0f
+                }
+                val layout = PdfPhotoGrid.layoutFor(chunk.size, aspects)
+                val cellW = PdfPhotoGrid.cellWidth(CONTENT_W, layout.cols)
+                val caps = chunk.mapIndexed { i, photo -> captionFor(photo, from + i, cellW) }
+                val needed = caps.map { it.height }
+
+                // 새 쪽에서 놓을 때와 본문 아래 남은 자리에 놓을 때를 견줘, 사진이 작아지면 새 쪽으로
+                val room = PAGE_H - MARGIN_BOTTOM - MARGIN_TOP - labelH
+                val whole = PdfPhotoGrid.gridHeight(layout, CONTENT_W, aspects, needed, room)
+                val stay = PdfPhotoGrid.gridHeight(layout, CONTENT_W, aspects, needed, PAGE_H - MARGIN_BOTTOM - y)
+                if (pageIndex > 0 || stay < whole * 0.85f) startPage(head) else y += 12f
+                flow(pSection, label, gapAfter = 7f)
 
                 val top = y
-                val areaH = PAGE_H - MARGIN_BOTTOM - top
-                val cells = PdfPhotoGrid.cellRects(
-                    chunk.size, MARGIN_X, top, CONTENT_W, areaH, gapX = 12f, gapY = 14f
+                val heights = PdfPhotoGrid.rowHeights(
+                    layout, CONTENT_W, aspects, needed, PAGE_H - MARGIN_BOTTOM - top
                 )
+                val cells = PdfPhotoGrid.cellRects(layout, MARGIN_X, top, CONTENT_W, heights)
                 chunk.forEachIndexed { i, photo ->
-                    drawPhotoInCell(photo, from + i, cells[i])
+                    drawPhotoInCell(photo, cells[i], caps[i], sizes[i])
                 }
                 // 이 쪽은 사진으로 다 썼다 — 다음 내용은 새 쪽에서
                 y = PAGE_H - MARGIN_BOTTOM
             }
         }
 
-        /** 칸 안에 사진(비율 유지·가운데)과 그 아래 설명을 그린다. */
-        private fun drawPhotoInCell(photo: LogPhoto, no: Int, cell: RectF) {
-            val caption = photo.caption.trim().ifEmpty { "사진 $no" }
-            val capLayout = layout(pCaption, caption, (cell.width() - 6f).coerceAtLeast(10f), 1.3f)
-            val lineH = pCaption.textSize * 1.3f
-            val capH = min(capLayout.height.toFloat(), lineH * 2) + 4f
-            val box = RectF(cell.left, cell.top, cell.right, cell.bottom - capH)
-
-            val own = ImageStore.bounds(ctx, photo.isAsset, photo.path)
-            val fit = if (own != null) PdfPhotoGrid.fit(box, own.first, own.second) else RectF(box)
+        /** 칸 안에 사진(비율 유지·위쪽 맞춤)과 그 바로 아래 설명을 그린다. */
+        private fun drawPhotoInCell(
+            photo: LogPhoto,
+            cell: RectF,
+            caption: Caption,
+            own: Pair<Int, Int>?
+        ) {
+            val box = RectF(cell.left, cell.top, cell.right, cell.bottom - caption.height)
+            val fit = if (own != null) PdfPhotoGrid.fitTop(box, own.first, own.second) else RectF(box)
 
             val c = canvas
             if (!dry && c != null) {
-                val bmp = ImageStore.loadBitmap(ctx, photo.isAsset, photo.path, 1200)
+                // 그리는 크기에 맞춘 해상도로 읽는다(한 쪽에 크게 들어가는 사진은 더 선명하게)
+                val wantPx = max(1200, (fit.width() * 4.2f).toInt()).coerceAtMost(2600)
+                val bmp = ImageStore.loadBitmap(ctx, photo.isAsset, photo.path, wantPx)
                 if (bmp != null) {
                     c.drawBitmap(bmp, null, fit, imagePaint)
                     bmp.recycle()
@@ -491,11 +519,11 @@ class PdfExporter(
                     c.drawRect(fit, boxPaint)
                     c.drawText("사진을 읽지 못했습니다", fit.left + 6f, fit.top + 14f, pCaption)
                 }
-                c.save()
-                c.clipRect(cell.left, cell.bottom - capH + 1f, cell.right, cell.bottom)
                 // 사진 바로 아래에 설명을 붙인다(사진이 작아도 설명이 떨어져 보이지 않게)
-                val capTop = min(fit.bottom + 4f, cell.bottom - capH + 2f)
-                drawLayout(capLayout, cell.left + 3f, capTop)
+                val capTop = min(fit.bottom + 5f, cell.bottom - caption.height + 2f)
+                c.save()
+                c.clipRect(cell.left, capTop - 1f, cell.right, cell.bottom)
+                drawLayout(caption.layout, cell.left + 3f, capTop)
                 c.restore()
             }
         }
@@ -571,7 +599,7 @@ class PdfExporter(
             val raw = FloatArray(cols) { c ->
                 val longest = t.cells.mapNotNull { row -> row.getOrNull(c) }
                     .maxByOrNull { pCell.measureText(it) } ?: ""
-                (pCell.measureText(longest) + 10f).coerceIn(44f, 240f)
+                (pCell.measureText(longest) + 10f).coerceIn(52f, 260f)
             }
             val sum = raw.sum().coerceAtLeast(1f)
             return FloatArray(cols) { raw[it] * CONTENT_W / sum }

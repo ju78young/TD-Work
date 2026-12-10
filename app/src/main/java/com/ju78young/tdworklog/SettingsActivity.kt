@@ -132,7 +132,7 @@ class SettingsActivity : ComponentActivity() {
         perPageCard.addView(
             Ui.text(
                 this,
-                "PDF 로 저장할 때 사진을 한 쪽에 몇 장씩 놓을지 정합니다. 비율을 지키고 잘리지 않으며, 마지막에 고른 값을 기억합니다.",
+                "PDF 로 저장할 때 사진을 한 쪽에 몇 장씩 놓을지 정합니다. 2장은 좌우로 나란히 놓아 페이지 폭을 꽉 채우고, 비율을 지키며 자르지 않습니다. 마지막에 고른 값을 기억합니다.",
                 12f, Ui.SUB
             ).apply { setLineSpacing(dp(2).toFloat(), 1f) },
             LinearLayout.LayoutParams(Ui.MATCH, Ui.WRAP).apply { topMargin = dp(4) }
@@ -150,7 +150,7 @@ class SettingsActivity : ComponentActivity() {
         for (n in PdfPhotoGrid.COUNTS) {
             val label = when (n) {
                 1 -> "1장"
-                2 -> "2장"
+                2 -> "2장 (2×1)"
                 4 -> "4장 (2×2)"
                 else -> "6장 (2×3)"
             }

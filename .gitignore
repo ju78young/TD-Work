@@ -15,3 +15,4 @@ local.properties
 # 서명 키는 저장소에 넣지 않는다
 *.keystore
 *.jks
+hs_err_pid*.log
