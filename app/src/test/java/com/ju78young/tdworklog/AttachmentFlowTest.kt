@@ -196,6 +196,30 @@ class AttachmentFlowTest {
     }
 
     @Test
+    fun `zip 안의 위험한 경로는 풀지 않는다`() {
+        val json = """
+            {"app":"TD 업무일지","version":2,"exportedAt":"지금","entries":[
+              {"title":"경로 시험","category":"기타","photos":[],"tables":[],
+               "attachments":[{"name":"evil.txt","mime":"text/plain","size":4,"path":"../evil.txt"}]}
+            ]}
+        """.trimIndent()
+        val zip = ByteArrayOutputStream()
+        ZipOutputStream(zip).use { z ->
+            z.putNextEntry(ZipEntry("backup.json"))
+            z.write(json.toByteArray(Charsets.UTF_8))
+            z.closeEntry()
+            z.putNextEntry(ZipEntry("attachments/../evil.txt"))
+            z.write("evil".toByteArray())
+            z.closeEntry()
+        }
+        val result = BackupManager.importZip(ctx, db, ByteArrayInputStream(zip.toByteArray()))
+        assertEquals(1, result.added)
+        assertEquals(0, result.files)
+        assertFalse("임시 폴더 밖으로 풀리면 안 된다", File(ctx.cacheDir, "evil.txt").exists())
+        assertFalse(File(ctx.cacheDir.parentFile, "evil.txt").exists())
+    }
+
+    @Test
     fun `예전 판의 사진만 있는 백업도 그대로 읽는다`() {
         // v1: attachments 항목 자체가 없다
         val json = """

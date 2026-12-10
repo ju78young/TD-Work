@@ -346,10 +346,8 @@ class DetailActivity : ComponentActivity() {
 
     private fun openAttachment(a: LogAttachment) {
         val mime = a.mime.ifBlank { AttachmentStore.mimeFor(a.name) }
-        if (!FileOpener.open(this, attachmentFile(a), mime, "${a.typeLabel()} 열기")) {
-            // 열 앱이 없으면 공유로 안내한다
-            FileOpener.share(this, attachmentFile(a), mime, "${a.name} 보내기")
-        }
+        // 열 수 있는 앱이 없으면 FileOpener 가 「공유로 보내 보세요」를 알려 준다.
+        FileOpener.open(this, attachmentFile(a), mime, "${a.typeLabel()} 열기")
     }
 
     private fun shareAttachment(a: LogAttachment) {

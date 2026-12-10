@@ -84,14 +84,18 @@ object BackupManager {
                         when {
                             name == JSON_NAME -> json = zin.readBytes().toString(Charsets.UTF_8)
                             name.startsWith(PHOTO_PREFIX) -> {
-                                val f = File(tmp, name.removePrefix(PHOTO_PREFIX))
-                                f.parentFile?.mkdirs()
-                                f.outputStream().use { zin.copyTo(it) }
+                                val f = entryFile(tmp, name.removePrefix(PHOTO_PREFIX))
+                                if (f != null) {
+                                    f.parentFile?.mkdirs()
+                                    f.outputStream().use { zin.copyTo(it) }
+                                }
                             }
                             name.startsWith(ATTACH_PREFIX) -> {
-                                val f = File(tmp, name.removePrefix(ATTACH_PREFIX))
-                                f.parentFile?.mkdirs()
-                                f.outputStream().use { zin.copyTo(it) }
+                                val f = entryFile(tmp, name.removePrefix(ATTACH_PREFIX))
+                                if (f != null) {
+                                    f.parentFile?.mkdirs()
+                                    f.outputStream().use { zin.copyTo(it) }
+                                }
                             }
                         }
                     }
@@ -163,6 +167,17 @@ object BackupManager {
         } finally {
             tmp.deleteRecursively()
         }
+    }
+
+    /**
+     * zip 안의 경로가 임시 폴더 밖으로 나가지 않게 한다(`../` · 절대 경로 거부).
+     * 백업 zip 은 내보낸 것만 쓰지만, 남에게 받은 zip 을 넣을 수도 있어 한 번 막는다.
+     */
+    private fun entryFile(root: File, path: String): File? {
+        val clean = path.replace('\\', '/')
+        if (clean.isBlank() || clean.startsWith("/")) return null
+        if (clean.split("/").any { it == ".." || it.isEmpty() }) return null
+        return File(root, clean)
     }
 
     private fun uniqueName(ctx: Context, name: String): String {
