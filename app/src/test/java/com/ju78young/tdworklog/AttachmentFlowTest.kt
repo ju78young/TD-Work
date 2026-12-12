@@ -154,7 +154,7 @@ class AttachmentFlowTest {
         // 새 표가 생겼으니 첨부를 더할 수 있다(기존 일지·사진 표는 그대로)
         upgraded.addAttachment(old.id, "x.pdf", "application/pdf", 10L, "x.pdf")
         assertEquals(1, upgraded.attachments(old.id).size)
-        assertEquals(3, android.database.sqlite.SQLiteDatabase.openOrCreateDatabase(file, null).version)
+        assertEquals(4, android.database.sqlite.SQLiteDatabase.openOrCreateDatabase(file, null).version)
     }
 
     @Test

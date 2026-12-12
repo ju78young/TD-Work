@@ -19,7 +19,7 @@ import java.util.zip.ZipInputStream
 import java.util.zip.ZipOutputStream
 
 /**
- * 일지 전체 + 사진 + 표 + 첨부 파일을 zip 하나로 내보내고 다시 불러온다.
+ * 일지 전체 + 사진 + 표 + 첨부 파일 + 담당자 명함 사진을 zip 하나로 내보내고 다시 불러온다.
  * zip 구성: backup.json / photos/<파일이름> / attachments/<파일이름>
  * 사진·첨부가 없는 v1(사진만) 백업도 그대로 읽는다.
  */
@@ -40,23 +40,27 @@ object BackupManager {
         val photos = entries.associate { it.id to db.photos(it.id) }
         val tables = entries.associate { it.id to db.tables(it.id) }
         val attachments = entries.associate { it.id to db.attachments(it.id) }
-        val json = BackupFormat.toJson(entries, photos, stamp(), tables, attachments, db.contacts())
+        val contacts = db.contacts()
+        val json = BackupFormat.toJson(entries, photos, stamp(), tables, attachments, contacts)
 
         val zip = ZipOutputStream(out)
         zip.putNextEntry(ZipEntry(JSON_NAME))
         zip.write(json.toByteArray(Charsets.UTF_8))
         zip.closeEntry()
 
-        for (list in photos.values) {
-            for (p in list) {
-                // 사진 파일이 이 기기에 실제로 있으면 담는다(없는 기본 자료 경로는 건너뜀)
-                val f = ImageStore.fileFor(ctx, p.path)
-                if (!f.exists() || f.length() == 0L) continue
-                zip.putNextEntry(ZipEntry(PHOTO_PREFIX + p.path))
-                f.inputStream().use { it.copyTo(zip) }
-                zip.closeEntry()
-            }
+        val zippedPhotos = HashSet<String>()
+        fun zipPhoto(path: String) {
+            if (path.isBlank() || !zippedPhotos.add(path)) return
+            // 사진 파일이 이 기기에 실제로 있으면 담는다(없는 기본 자료 경로는 건너뜀)
+            val f = ImageStore.fileFor(ctx, path)
+            if (!f.exists() || f.length() == 0L) return
+            zip.putNextEntry(ZipEntry(PHOTO_PREFIX + path))
+            f.inputStream().use { it.copyTo(zip) }
+            zip.closeEntry()
         }
+        for (list in photos.values) for (p in list) zipPhoto(p.path)
+        // 담당자 명함 사진도 같은 photos/ 안에 담는다
+        for (contact in contacts) zipPhoto(contact.photoPath)
 
         for (list in attachments.values) {
             for (f in list) {
@@ -109,12 +113,39 @@ object BackupManager {
             db.list("", Categories.ALL).filter { it.isBuiltin }.forEach { existingPages += it.page }
 
             // 담당자는 같은 명함이 이미 있으면 재사용하고, 없으면 새로 넣는다.
+            // 명함 사진 파일이 zip 안에 있으면 photos/ 로 꺼내 연결한다.
+            fun restoreContactPhoto(path: String): String {
+                if (path.isBlank()) return ""
+                val src = listOf(
+                    File(tmp, path.substringAfterLast('/')),
+                    File(tmp, path)
+                ).firstOrNull { it.exists() && it.length() > 0L } ?: return ""
+                val name = uniqueName(ctx, src.name)
+                src.copyTo(File(ImageStore.photosDir(ctx), name), overwrite = true)
+                return name
+            }
             val contactIds = HashMap<Long, Long>()
             val existingContacts = db.contacts().toMutableList()
             for (backupContact in parsed.contacts) {
                 val existing = existingContacts.firstOrNull { it.isSamePerson(backupContact.contact) }
-                val id = existing?.id ?: db.insertContact(backupContact.contact).also { newId ->
-                    if (newId > 0) existingContacts += backupContact.contact.copy(id = newId)
+                val id = if (existing != null) {
+                    // 이미 있는 명함에 사진이 없으면 백업 사진으로 채운다
+                    if (existing.photoPath.isBlank() && backupContact.contact.photoPath.isNotBlank()) {
+                        val restored = restoreContactPhoto(backupContact.contact.photoPath)
+                        if (restored.isNotBlank()) {
+                            val filled = existing.copy(photoPath = restored)
+                            if (db.updateContact(filled)) {
+                                existingContacts[existingContacts.indexOf(existing)] = filled
+                            }
+                        }
+                    }
+                    existing.id
+                } else {
+                    val restored = restoreContactPhoto(backupContact.contact.photoPath)
+                    val toInsert = backupContact.contact.copy(photoPath = restored)
+                    db.insertContact(toInsert).also { newId ->
+                        if (newId > 0) existingContacts += toInsert.copy(id = newId)
+                    }
                 }
                 if (id > 0) contactIds[backupContact.key] = id
             }

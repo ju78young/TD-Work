@@ -173,6 +173,26 @@ class DetailActivity : ComponentActivity() {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
+        if (contact.photoPath.isNotBlank()) {
+            val thumb = ImageView(this).apply {
+                scaleType = ImageView.ScaleType.CENTER_CROP
+                background = Ui.round(Ui.alpha(Ui.ACCENT, 0.08f), dpf(8), Ui.LINE, dp(1))
+                contentDescription = "${contact.name} 명함 사진"
+                val path = contact.photoPath
+                Thread {
+                    val bmp = ImageStore.loadBitmap(this@DetailActivity, false, path, 600)
+                    runOnUiThread { if (bmp != null) setImageBitmap(bmp) }
+                }.start()
+                setOnClickListener {
+                    startActivity(
+                        Intent(this@DetailActivity, ViewerActivity::class.java)
+                            .putExtra(ViewerActivity.EXTRA_PHOTO_PATH, path)
+                            .putExtra(ViewerActivity.EXTRA_PHOTO_CAPTION, "${contact.name} 명함 사진")
+                    )
+                }
+            }
+            head.addView(thumb, LinearLayout.LayoutParams(dp(76), dp(52)).apply { rightMargin = dp(12) })
+        }
         head.addView(Ui.text(this, contact.name, 19f, Ui.TEXT, true), LinearLayout.LayoutParams(0, Ui.WRAP, 1f))
         head.addView(Ui.pill(this, "담당자", Ui.ACCENT))
         card.addView(head, LinearLayout.LayoutParams(Ui.MATCH, Ui.WRAP))

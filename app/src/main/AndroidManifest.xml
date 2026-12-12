@@ -4,9 +4,7 @@
     <!-- 앱 안에서 내려받은 APK 를 설치 화면에 넘기기 위해 필요 -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 
-    <!-- 구글 OAuth(토큰 교환·드라이브 백업·드라이브 업데이트 확인)에 필요.
-         이 권한이 없으면 구글 연결 시 SocketException 이 나고
-         "구글과 연결이 잠시 막혔습니다" 로 끝난다. -->
+    <!-- GitHub 최신 릴리즈에서 업데이트를 확인·내려받기 위해 필요 -->
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
 

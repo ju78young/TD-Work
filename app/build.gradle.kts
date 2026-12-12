@@ -11,8 +11,10 @@ android {
         applicationId = "com.ju78young.tdworklog"
         minSdk = 26
         targetSdk = 34
-        versionCode = 10102
-        versionName = "1.1.2"
+        versionCode = 10103
+        versionName = "1.1.3"
+        // ML Kit 네이티브 라이브러리가 ABI마다 7~12MB라, 실제 폰용 두 가지만 담아 APK를 줄인다
+        ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
     }
 
     buildFeatures {
@@ -81,8 +83,8 @@ dependencies {
     implementation("androidx.core:core-ktx:1.12.0")
     implementation("androidx.activity:activity-ktx:1.8.2")
     implementation("androidx.exifinterface:exifinterface:1.0.0")
-    // 구글 로그인은 Chrome Custom Tabs(실제 브라우저)에서 받는다
-    implementation("androidx.browser:browser:1.7.0")
+    // 명함 사진 글자 읽기 — ML Kit 한국어 모델을 앱에 내장해 인터넷 없이 기기 안에서 읽는다
+    implementation("com.google.mlkit:text-recognition-korean:16.0.1")
 
     testImplementation("junit:junit:4.13.2")
     // 화면·DB 를 실제 안드로이드 런타임 흉내로 돌려 보는 테스트

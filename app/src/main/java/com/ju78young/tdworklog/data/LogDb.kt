@@ -51,6 +51,12 @@ class LogDb private constructor(context: Context) :
                 db.execSQL("ALTER TABLE entries ADD COLUMN contact_id INTEGER NOT NULL DEFAULT 0")
             }
         }
+        // v4 에서 담당자 사진 칸(photo_path)이 늘었다. 기존 담당자·일지는 그대로 남는다.
+        if (oldVersion < 4) {
+            if (!hasColumn(db, "contacts", "photo_path")) {
+                db.execSQL("ALTER TABLE contacts ADD COLUMN photo_path TEXT NOT NULL DEFAULT ''")
+            }
+        }
         Log.i(TAG, "onUpgrade $oldVersion -> $newVersion")
     }
 
@@ -90,7 +96,7 @@ class LogDb private constructor(context: Context) :
     fun contacts(): List<ContactPerson> {
         val out = ArrayList<ContactPerson>()
         readableDatabase.rawQuery(
-            "SELECT id, name, organization, title, phone, email, memo, updated_at " +
+            "SELECT id, name, organization, title, phone, email, memo, photo_path, updated_at " +
                 "FROM contacts ORDER BY name COLLATE NOCASE, organization COLLATE NOCASE, id",
             null
         ).use { c -> while (c.moveToNext()) out += readContact(c) }
@@ -100,7 +106,7 @@ class LogDb private constructor(context: Context) :
     fun contact(id: Long): ContactPerson? {
         if (id <= 0L) return null
         readableDatabase.rawQuery(
-            "SELECT id, name, organization, title, phone, email, memo, updated_at FROM contacts WHERE id = ?",
+            "SELECT id, name, organization, title, phone, email, memo, photo_path, updated_at FROM contacts WHERE id = ?",
             arrayOf(id.toString())
         ).use { c -> return if (c.moveToFirst()) readContact(c) else null }
     }
@@ -246,6 +252,7 @@ class LogDb private constructor(context: Context) :
             put("phone", contact.phone.trim())
             put("email", contact.email.trim())
             put("memo", contact.memo.trim())
+            put("photo_path", contact.photoPath.trim())
             put("created_at", now)
             put("updated_at", if (contact.updatedAt > 0) contact.updatedAt else now)
         }
@@ -260,16 +267,19 @@ class LogDb private constructor(context: Context) :
             put("phone", contact.phone.trim())
             put("email", contact.email.trim())
             put("memo", contact.memo.trim())
+            put("photo_path", contact.photoPath.trim())
             put("updated_at", System.currentTimeMillis())
         }
         return writableDatabase.update("contacts", values, "id = ?", arrayOf(contact.id.toString())) > 0
     }
 
-    /** 담당자를 지우면 연결된 일지는 담당자 없음으로 남긴다. */
+    /** 담당자를 지우면 연결된 일지는 담당자 없음으로 남기고, 명함 사진 파일도 지운다. */
     fun deleteContact(id: Long) {
+        val photoPath = contact(id)?.photoPath ?: ""
         val clear = ContentValues().apply { put("contact_id", 0L) }
         writableDatabase.update("entries", clear, "contact_id = ?", arrayOf(id.toString()))
         writableDatabase.delete("contacts", "id = ?", arrayOf(id.toString()))
+        if (photoPath.isNotBlank()) ImageStore.delete(appContext, false, photoPath)
     }
 
     /** 일지와 사진·표·첨부 행, 사진·첨부 파일까지 함께 지운다. */
@@ -382,13 +392,14 @@ class LogDb private constructor(context: Context) :
         phone = c.getString(4) ?: "",
         email = c.getString(5) ?: "",
         memo = c.getString(6) ?: "",
-        updatedAt = c.getLong(7)
+        photoPath = c.getString(7) ?: "",
+        updatedAt = c.getLong(8)
     )
 
     companion object {
         private const val TAG = "LogDb"
         private const val DB_NAME = "td_worklog.db"
-        private const val DB_VERSION = 3
+        private const val DB_VERSION = 4
 
         const val SQL_CREATE_ENTRIES = """CREATE TABLE entries(
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -450,6 +461,7 @@ class LogDb private constructor(context: Context) :
     phone TEXT NOT NULL DEFAULT '',
     email TEXT NOT NULL DEFAULT '',
     memo TEXT NOT NULL DEFAULT '',
+    photo_path TEXT NOT NULL DEFAULT '',
     created_at INTEGER NOT NULL,
     updated_at INTEGER NOT NULL
 )"""

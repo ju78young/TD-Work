@@ -38,7 +38,7 @@ data class LogEntry(
         symptom.isNotBlank() || cause.isNotBlank() || action.isNotBlank() || memo.isNotBlank()
 }
 
-/** 담당자 명함·연락처. 실제 값은 사용자가 앱에서 입력한다. */
+/** 담당자 명함·연락처. 실제 값은 사용자가 앱에서 입력한다. photoPath 는 files/photos/ 안 파일 이름. */
 data class ContactPerson(
     val id: Long = 0L,
     val name: String = "",
@@ -47,6 +47,7 @@ data class ContactPerson(
     val phone: String = "",
     val email: String = "",
     val memo: String = "",
+    val photoPath: String = "",
     val updatedAt: Long = 0L
 ) {
     fun affiliationLabel(): String = listOf(organization, title)

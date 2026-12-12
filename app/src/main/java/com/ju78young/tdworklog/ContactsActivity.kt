@@ -10,23 +10,70 @@ import android.view.Gravity
 import android.view.View
 import android.widget.EditText
 import android.widget.FrameLayout
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.ComponentActivity
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.FileProvider
 import com.ju78young.tdworklog.data.ContactPerson
 import com.ju78young.tdworklog.data.LogDb
+import com.ju78young.tdworklog.ocr.BusinessCardParser
+import com.ju78young.tdworklog.ocr.CardOcr
+import com.ju78young.tdworklog.ocr.ParsedCard
 import com.ju78young.tdworklog.ui.Ui
 import com.ju78young.tdworklog.ui.dp
 import com.ju78young.tdworklog.ui.dpf
+import com.ju78young.tdworklog.util.ImageStore
+import java.io.File
 
-/** 담당자 명함·연락처 목록. 값은 사용자가 직접 입력하며 기기 안에만 저장한다. */
+/**
+ * 담당자 명함·연락처 목록. 값은 사용자가 직접 입력하며 기기 안에만 저장한다.
+ * 명함 사진을 찍거나 고르면 글자를 읽어(ML Kit, 기기 안에서만) 폼에 채워 주고,
+ * 사진 자체도 명함에 붙여 둘 수 있다.
+ */
 class ContactsActivity : ComponentActivity() {
 
     private lateinit var db: LogDb
     private lateinit var listBox: LinearLayout
     private lateinit var empty: TextView
+
+    /** 사진을 고른 뒤 어디에 쓸지 — 폼에 붙이기 / 명함 읽어 새 담당자 만들기 */
+    private enum class PhotoPurpose { FORM, OCR_ADD }
+
+    private var photoPurpose = PhotoPurpose.FORM
+    private var cameraFile: File? = null
+
+    /** 열려 있는 담당자 폼 상태. 사진 고르기 결과가 여기로 돌아온다. */
+    private class FormState(
+        val existing: ContactPerson?,
+        var photoPath: String
+    ) {
+        val originalPhotoPath: String = existing?.photoPath ?: ""
+        val importedPaths = ArrayList<String>()
+        var saved = false
+        var refreshPhoto: () -> Unit = {}
+        var applyParsed: (ParsedCard) -> Unit = {}
+    }
+
+    private var activeForm: FormState? = null
+
+    private val takePicture = registerForActivityResult(ActivityResultContracts.TakePicture()) { ok ->
+        val f = cameraFile
+        cameraFile = null
+        if (ok && f != null && f.length() > 0) {
+            importPhoto { ImageStore.importFile(this, f) }
+            f.delete()
+        } else {
+            f?.delete()
+        }
+    }
+
+    private val pickImage = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
+        if (uri != null) importPhoto { ImageStore.importUri(this, uri) }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -75,11 +122,17 @@ class ContactsActivity : ComponentActivity() {
                 14f,
                 Ui.SUB
             ).apply { setLineSpacing(dp(4).toFloat(), 1f) },
+            LinearLayout.LayoutParams(Ui.MATCH, Ui.WRAP).apply { bottomMargin = dp(12) }
+        )
+        body.addView(
+            Ui.button(this, "명함 사진으로 추가", Ui.alpha(Ui.ACCENT, 0.10f), Ui.ACCENT).apply {
+                setOnClickListener { choosePhotoSource(PhotoPurpose.OCR_ADD) }
+            },
             LinearLayout.LayoutParams(Ui.MATCH, Ui.WRAP).apply { bottomMargin = dp(16) }
         )
         empty = Ui.text(
             this,
-            "아직 담당자가 없습니다.\n위쪽 「담당자 추가」로 첫 명함을 만들어 보세요.",
+            "아직 담당자가 없습니다.\n위쪽 「담당자 추가」나 「명함 사진으로 추가」로 첫 명함을 만들어 보세요.",
             15f,
             Ui.SUB
         ).apply {
@@ -114,6 +167,12 @@ class ContactsActivity : ComponentActivity() {
         val head = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
+        }
+        if (contact.photoPath.isNotBlank()) {
+            head.addView(
+                photoThumb(contact.photoPath, dp(76), dp(52), "${contact.name} 명함 사진"),
+                LinearLayout.LayoutParams(dp(76), dp(52)).apply { rightMargin = dp(12) }
+            )
         }
         head.addView(
             Ui.text(this, contact.name, 19f, Ui.TEXT, true),
@@ -168,6 +227,27 @@ class ContactsActivity : ComponentActivity() {
         return card
     }
 
+    /** 명함 사진 작은 그림. 누르면 크게 본다. */
+    private fun photoThumb(path: String, widthPx: Int, heightPx: Int, description: String): ImageView =
+        ImageView(this).apply {
+            scaleType = ImageView.ScaleType.CENTER_CROP
+            background = Ui.round(Ui.alpha(Ui.ACCENT, 0.08f), dpf(8), Ui.LINE, dp(1))
+            contentDescription = description
+            minimumWidth = widthPx
+            minimumHeight = heightPx
+            Thread {
+                val bmp = ImageStore.loadBitmap(this@ContactsActivity, false, path, 600)
+                runOnUiThread { if (bmp != null) setImageBitmap(bmp) }
+            }.start()
+            setOnClickListener {
+                startActivity(
+                    Intent(this@ContactsActivity, ViewerActivity::class.java)
+                        .putExtra(ViewerActivity.EXTRA_PHOTO_PATH, path)
+                        .putExtra(ViewerActivity.EXTRA_PHOTO_CAPTION, description)
+                )
+            }
+        }
+
     private fun contactLine(label: String, value: String): View {
         val row = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -181,14 +261,163 @@ class ContactsActivity : ComponentActivity() {
         return row
     }
 
-    private fun editContact(existing: ContactPerson?) {
+    // ------------------------------------------------------------------ 사진 고르기·명함 읽기
+
+    private fun choosePhotoSource(purpose: PhotoPurpose) {
+        photoPurpose = purpose
+        AlertDialog.Builder(this, android.R.style.Theme_Material_Light_Dialog_Alert)
+            .setTitle(if (purpose == PhotoPurpose.OCR_ADD) "명함 사진으로 추가" else "명함 사진")
+            .setItems(arrayOf("사진 촬영", "갤러리에서 선택")) { _, which ->
+                if (which == 0) shoot() else pickImage.launch(arrayOf("image/*"))
+            }
+            .setNegativeButton("취소", null)
+            .show()
+    }
+
+    private fun shoot() {
+        val dir = File(cacheDir, "camera").apply { mkdirs() }
+        val f = File(dir, "card_${System.currentTimeMillis()}.jpg")
+        cameraFile = f
+        val uri = FileProvider.getUriForFile(this, "$packageName.fileprovider", f)
+        try {
+            takePicture.launch(uri)
+        } catch (t: Throwable) {
+            Toast.makeText(this, "카메라를 열 수 없습니다", Toast.LENGTH_SHORT).show()
+            cameraFile = null
+        }
+    }
+
+    /** 고른 사진을 앱 사진 폴더로 복사한 뒤 용도에 맞게 넘긴다. */
+    private fun importPhoto(import: () -> String?) {
+        val purpose = photoPurpose
+        Toast.makeText(this, "사진 넣는 중…", Toast.LENGTH_SHORT).show()
+        Thread {
+            val name = import()
+            runOnUiThread {
+                if (name == null) {
+                    Toast.makeText(this, "사진을 넣지 못했습니다", Toast.LENGTH_SHORT).show()
+                    return@runOnUiThread
+                }
+                when (purpose) {
+                    PhotoPurpose.FORM -> {
+                        val form = activeForm
+                        if (form == null) {
+                            ImageStore.delete(this, false, name)
+                        } else {
+                            form.importedPaths += name
+                            form.photoPath = name
+                            form.refreshPhoto()
+                        }
+                    }
+                    PhotoPurpose.OCR_ADD -> readCardPhoto(name) { parsed ->
+                        val prefill = ContactPerson(
+                            name = parsed.name,
+                            organization = parsed.organization,
+                            title = parsed.title,
+                            phone = parsed.phone,
+                            email = parsed.email,
+                            memo = parsed.memo,
+                            photoPath = name
+                        )
+                        editContact(null, prefill, importedPhoto = name)
+                    }
+                }
+            }
+        }.start()
+    }
+
+    /** 명함 사진 글자를 읽어 ParsedCard 로 돌려준다. 실패해도 빈 결과로 폼은 연다. */
+    private fun readCardPhoto(path: String, onDone: (ParsedCard) -> Unit) {
+        Toast.makeText(this, "명함 글자 읽는 중…", Toast.LENGTH_SHORT).show()
+        Thread {
+            val bmp = ImageStore.loadBitmap(this, false, path, 2400)
+            runOnUiThread {
+                if (bmp == null) {
+                    Toast.makeText(this, "사진을 읽지 못했습니다. 직접 입력해 주세요", Toast.LENGTH_LONG).show()
+                    onDone(ParsedCard())
+                    return@runOnUiThread
+                }
+                CardOcr.recognize(
+                    bmp,
+                    onResult = { lines ->
+                        val parsed = BusinessCardParser.parse(lines)
+                        val found = parsed.foundLabels()
+                        Toast.makeText(
+                            this,
+                            if (found.isEmpty()) "글자를 읽지 못했습니다. 직접 입력해 주세요"
+                            else "명함에서 ${found.joinToString("·")}을(를) 읽었어요. 확인 후 저장해 주세요",
+                            Toast.LENGTH_LONG
+                        ).show()
+                        onDone(parsed)
+                    },
+                    onError = {
+                        Toast.makeText(this, "글자를 읽지 못했습니다. 직접 입력해 주세요", Toast.LENGTH_LONG).show()
+                        onDone(ParsedCard())
+                    }
+                )
+            }
+        }.start()
+    }
+
+    // ------------------------------------------------------------------ 담당자 폼
+
+    private fun editContact(
+        existing: ContactPerson?,
+        prefill: ContactPerson? = null,
+        importedPhoto: String? = null
+    ) {
+        val initial = prefill ?: existing
+        val formState = FormState(existing, initial?.photoPath ?: "")
+        if (importedPhoto != null) formState.importedPaths += importedPhoto
+        activeForm = formState
+
         val form = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(20), dp(8), dp(20), dp(8))
         }
+
+        // 사진 미리보기 + 사진 버튼
+        form.addView(Ui.label(this, "명함 사진"), LinearLayout.LayoutParams(Ui.MATCH, Ui.WRAP))
+        val photoView = ImageView(this).apply {
+            scaleType = ImageView.ScaleType.CENTER_CROP
+            background = Ui.round(Ui.alpha(Ui.ACCENT, 0.08f), dpf(12), Ui.LINE, dp(1))
+            contentDescription = "담당자 명함 사진 미리보기"
+        }
+        form.addView(photoView, LinearLayout.LayoutParams(Ui.MATCH, dp(180)))
+        val noPhoto = Ui.text(this, "사진이 없습니다. 명함 사진이나 얼굴 사진을 붙일 수 있어요.", 13f, Ui.SUB)
+        form.addView(noPhoto, LinearLayout.LayoutParams(Ui.MATCH, Ui.WRAP).apply { topMargin = dp(8) })
+
+        val photoButtons = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        photoButtons.addView(
+            Ui.button(this, "사진 붙이기", Ui.alpha(Ui.ACCENT, 0.10f), Ui.ACCENT).apply {
+                setOnClickListener { choosePhotoSource(PhotoPurpose.FORM) }
+            },
+            LinearLayout.LayoutParams(0, Ui.WRAP, 1f).apply { rightMargin = dp(4) }
+        )
+        val removePhoto = Ui.textButton(this, "사진 지우기", Ui.RED).apply {
+            setOnClickListener {
+                formState.photoPath = ""
+                formState.refreshPhoto()
+            }
+        }
+        photoButtons.addView(removePhoto)
+        form.addView(photoButtons, LinearLayout.LayoutParams(Ui.MATCH, Ui.WRAP).apply { topMargin = dp(8) })
+
+        val readButton = Ui.button(this, "사진에서 글자 읽어 채우기", Ui.alpha(Ui.ACCENT, 0.10f), Ui.ACCENT).apply {
+            setOnClickListener {
+                val path = formState.photoPath
+                if (path.isBlank()) {
+                    Toast.makeText(this@ContactsActivity, "먼저 명함 사진을 붙여 주세요", Toast.LENGTH_SHORT).show()
+                } else {
+                    readCardPhoto(path) { parsed -> formState.applyParsed(parsed) }
+                }
+            }
+        }
+        form.addView(readButton, LinearLayout.LayoutParams(Ui.MATCH, Ui.WRAP).apply { topMargin = dp(8) })
+
         fun field(label: String, hint: String, value: String, inputType: Int, lines: Int = 1): EditText {
             form.addView(Ui.label(this, label), LinearLayout.LayoutParams(Ui.MATCH, Ui.WRAP).apply {
-                if (form.childCount > 0) topMargin = dp(8)
+                topMargin = dp(8)
             })
             val input = EditText(this).apply {
                 this.hint = hint
@@ -208,12 +437,44 @@ class ContactsActivity : ComponentActivity() {
             return input
         }
 
-        val name = field("이름 *", "예) 홍길동", existing?.name ?: "", InputType.TYPE_CLASS_TEXT)
-        val organization = field("소속 · 회사", "예) 장비 업체 / 부서", existing?.organization ?: "", InputType.TYPE_CLASS_TEXT)
-        val title = field("직책", "예) 과장", existing?.title ?: "", InputType.TYPE_CLASS_TEXT)
-        val phone = field("전화번호", "예) 010-0000-0000", existing?.phone ?: "", InputType.TYPE_CLASS_PHONE)
-        val email = field("이메일", "예) name@example.com", existing?.email ?: "", InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS)
-        val memo = field("메모", "담당 장비, 통화 가능 시간 등", existing?.memo ?: "", InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE, 3)
+        val name = field("이름 *", "예) 홍길동", initial?.name ?: "", InputType.TYPE_CLASS_TEXT)
+        val organization = field("소속 · 회사", "예) 장비 업체 / 부서", initial?.organization ?: "", InputType.TYPE_CLASS_TEXT)
+        val title = field("직책", "예) 과장", initial?.title ?: "", InputType.TYPE_CLASS_TEXT)
+        val phone = field("전화번호", "예) 010-0000-0000", initial?.phone ?: "", InputType.TYPE_CLASS_PHONE)
+        val email = field("이메일", "예) name@example.com", initial?.email ?: "", InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS)
+        val memo = field("메모", "담당 장비, 통화 가능 시간 등", initial?.memo ?: "", InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE, 3)
+
+        formState.refreshPhoto = {
+            val path = formState.photoPath
+            val hasPhoto = path.isNotBlank()
+            photoView.visibility = if (hasPhoto) View.VISIBLE else View.GONE
+            noPhoto.visibility = if (hasPhoto) View.GONE else View.VISIBLE
+            removePhoto.visibility = if (hasPhoto) View.VISIBLE else View.GONE
+            readButton.visibility = if (hasPhoto) View.VISIBLE else View.GONE
+            if (hasPhoto) {
+                Thread {
+                    val bmp = ImageStore.loadBitmap(this, false, path, 1000)
+                    runOnUiThread {
+                        if (formState.photoPath == path && bmp != null) photoView.setImageBitmap(bmp)
+                    }
+                }.start()
+            } else {
+                photoView.setImageBitmap(null)
+            }
+        }
+        formState.applyParsed = { parsed ->
+            // 이미 적은 칸은 덮지 않고 빈 칸만 채운다
+            fun fill(input: EditText, value: String) {
+                if (value.isNotBlank() && input.text.toString().isBlank()) input.setText(value)
+            }
+            fill(name, parsed.name)
+            fill(organization, parsed.organization)
+            fill(title, parsed.title)
+            fill(phone, parsed.phone)
+            fill(email, parsed.email)
+            fill(memo, parsed.memo)
+        }
+        formState.refreshPhoto()
 
         val scroll = ScrollView(this).apply {
             addView(form, FrameLayout.LayoutParams(Ui.MATCH, Ui.WRAP))
@@ -224,6 +485,15 @@ class ContactsActivity : ComponentActivity() {
             .setPositiveButton("저장", null)
             .setNegativeButton("취소", null)
             .create()
+        dialog.setOnDismissListener {
+            // 저장하지 않고 닫으면 새로 들여온 사진 파일은 지운다(원래 사진은 그대로)
+            if (!formState.saved) {
+                formState.importedPaths
+                    .filter { it != formState.originalPhotoPath }
+                    .forEach { ImageStore.delete(this, false, it) }
+            }
+            if (activeForm === formState) activeForm = null
+        }
         dialog.setOnShowListener {
             dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
                 val contactName = name.text.toString().trim()
@@ -240,6 +510,7 @@ class ContactsActivity : ComponentActivity() {
                     phone = phone.text.toString().trim(),
                     email = email.text.toString().trim(),
                     memo = memo.text.toString().trim(),
+                    photoPath = formState.photoPath,
                     updatedAt = existing?.updatedAt ?: 0L
                 )
                 val ok = if (existing == null) db.insertContact(value) > 0 else db.updateContact(value)
@@ -247,6 +518,15 @@ class ContactsActivity : ComponentActivity() {
                     Toast.makeText(this, "담당자를 저장하지 못했습니다", Toast.LENGTH_SHORT).show()
                     return@setOnClickListener
                 }
+                formState.saved = true
+                // 사진을 바꿨거나 지웠으면 옛 사진 파일을 정리한다
+                val old = formState.originalPhotoPath
+                if (old.isNotBlank() && old != formState.photoPath) {
+                    ImageStore.delete(this, false, old)
+                }
+                formState.importedPaths
+                    .filter { it != formState.photoPath }
+                    .forEach { ImageStore.delete(this, false, it) }
                 dialog.dismiss()
                 render()
             }

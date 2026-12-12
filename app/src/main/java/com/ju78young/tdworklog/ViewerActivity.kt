@@ -21,6 +21,9 @@ class ViewerActivity : ComponentActivity() {
     companion object {
         const val EXTRA_ENTRY_ID = "entry_id"
         const val EXTRA_INDEX = "index"
+        /** 담당자 명함 사진처럼 일지에 속하지 않은 사진 한 장을 볼 때 */
+        const val EXTRA_PHOTO_PATH = "photo_path"
+        const val EXTRA_PHOTO_CAPTION = "photo_caption"
     }
 
     private lateinit var db: LogDb
@@ -38,7 +41,18 @@ class ViewerActivity : ComponentActivity() {
         db = LogDb.get(this)
         val entryId = intent.getLongExtra(EXTRA_ENTRY_ID, 0L)
         index = intent.getIntExtra(EXTRA_INDEX, 0)
-        photos = db.photos(entryId)
+        val singlePath = intent.getStringExtra(EXTRA_PHOTO_PATH).orEmpty()
+        photos = if (singlePath.isNotBlank()) {
+            listOf(
+                LogPhoto(
+                    isAsset = false,
+                    path = singlePath,
+                    caption = intent.getStringExtra(EXTRA_PHOTO_CAPTION).orEmpty()
+                )
+            )
+        } else {
+            db.photos(entryId)
+        }
         setContentView(buildUi())
         show(index)
     }

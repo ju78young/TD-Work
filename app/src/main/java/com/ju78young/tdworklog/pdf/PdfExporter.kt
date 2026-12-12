@@ -450,17 +450,26 @@ class PdfExporter(
             y += 6f
         }
 
-        /** 담당자 명함 — 이름·소속·직책과 연락처(전화·이메일)를 상자 안에 인쇄한다. */
+        /** 담당자 명함 — 이름·소속·직책과 연락처(전화·이메일), 명함 사진을 상자 안에 인쇄한다. */
         private fun contactBlock(contact: ContactPerson) {
             val lines = contactLines(contact)
             if (lines.isEmpty()) return
             flow(pSection, "담당자", gapBefore = 4f, gapAfter = 6f)
-            val innerW = CONTENT_W - 24f
+            // 명함 사진이 있으면 오른쪽에 작게 넣고 글자 폭을 그만큼 줄인다
+            val photoBounds = if (contact.photoPath.isNotBlank()) {
+                ImageStore.bounds(ctx, false, contact.photoPath)
+            } else null
+            val photoW = if (photoBounds != null) 118f else 0f
+            val photoH = if (photoBounds != null && photoBounds.first > 0) {
+                (photoW * photoBounds.second / photoBounds.first).coerceIn(36f, 84f)
+            } else 0f
+            val innerW = CONTENT_W - 24f - if (photoW > 0f) photoW + 12f else 0f
             val layouts = lines.mapIndexed { index, line ->
                 layout(if (index == 0) pSub else pBody, line, innerW, 1.35f)
             }
-            val boxH = layouts.sumOf { it.height } + (layouts.size - 1) * 3 + 20
-            ensure(boxH.toFloat())
+            val textH = layouts.sumOf { it.height } + (layouts.size - 1) * 3
+            val boxH = max(textH.toFloat(), photoH) + 20f
+            ensure(boxH)
             val top = y
             val c = canvas
             if (!dry && c != null) {
@@ -475,6 +484,19 @@ class PdfExporter(
                 layouts.forEach { layout ->
                     drawLayout(layout, MARGIN_X + 14f, lineY)
                     lineY += layout.height + 3f
+                }
+                if (photoBounds != null) {
+                    val bmp = ImageStore.loadBitmap(ctx, false, contact.photoPath, 900)
+                    if (bmp != null) {
+                        val dst = RectF(
+                            PAGE_W - MARGIN_X - 12f - photoW, top + 10f,
+                            PAGE_W - MARGIN_X - 12f, top + 10f + photoH
+                        )
+                        c.drawBitmap(bmp, null, dst, imagePaint)
+                        boxPaint.color = LINE
+                        c.drawRect(dst, boxPaint)
+                        bmp.recycle()
+                    }
                 }
             }
             y += boxH + 8f

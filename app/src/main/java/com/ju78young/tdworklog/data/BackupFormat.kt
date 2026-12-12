@@ -43,11 +43,12 @@ data class BackupFile(
  * 사용자가 찍거나 고른 사진은 "file" 로 적고 zip 의 photos/ 안에 담는다.
  * 일반 파일 첨부는 "attachments" 목록으로 적고 zip 의 attachments/ 안에 담는다.
  * v1(사진·표만) 백업도 그대로 읽는다 — 없는 항목은 빈 목록으로 본다.
+ * 담당자 사진은 contacts 항목의 "photo" 에 파일 이름으로 적고 zip 의 photos/ 안에 담는다(v4).
  */
 object BackupFormat {
 
     const val APP_TAG = "TD 업무일지"
-    const val VERSION = 3
+    const val VERSION = 4
 
     fun toJson(
         entries: List<LogEntry>,
@@ -72,6 +73,7 @@ object BackupFormat {
             co.put("phone", contact.phone)
             co.put("email", contact.email)
             co.put("memo", contact.memo)
+            if (contact.photoPath.isNotBlank()) co.put("photo", contact.photoPath)
             co.put("updatedAt", contact.updatedAt)
             contactArr.put(co)
         }
@@ -189,6 +191,7 @@ object BackupFormat {
                     phone = co.optString("phone"),
                     email = co.optString("email"),
                     memo = co.optString("memo"),
+                    photoPath = co.optString("photo"),
                     updatedAt = co.optLong("updatedAt", 0L)
                 )
             )

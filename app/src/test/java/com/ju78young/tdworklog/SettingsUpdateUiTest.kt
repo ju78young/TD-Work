@@ -6,7 +6,6 @@ import android.view.ViewGroup
 import android.widget.TextView
 import com.ju78young.tdworklog.data.LogDb
 import com.ju78young.tdworklog.pdf.PdfSave
-import com.ju78young.tdworklog.settings.AppPrefs
 import org.junit.After
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
@@ -20,7 +19,7 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.SQLiteMode
 import org.robolectric.shadows.ShadowToast
 
-/** 설정 화면 — PDF·업데이트·구글 안내가 실제로 보이는지 확인한다. */
+/** 설정 화면 — PDF·zip 백업·업데이트 안내가 실제로 보이는지 확인한다. */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [33])
 @SQLiteMode(SQLiteMode.Mode.LEGACY)
@@ -92,12 +91,12 @@ class SettingsUpdateUiTest {
     }
 
     @Test
-    fun `구글 클라이언트가 없으면 연결을 시도하지 않고 안내한다`() {
+    fun `구글 계정 연결 칸이 없고 zip 백업만 있다`() {
         val activity = Robolectric.buildActivity(SettingsActivity::class.java).setup().get()
-        AppPrefs.setClientId(activity, "")
         val all = texts(activity.window.decorView)
-        assertTrue("클라이언트 ID 안내가 있어야 한다", all.any { it.contains("OAuth 클라이언트 ID") })
-        assertTrue(all.any { it.contains("구글 드라이브 백업") })
+        assertTrue("구글 계정 연결 칸이 남았다", all.none { it.contains("구글") || it.contains("OAuth") })
+        assertTrue(all.any { it.contains("백업 내보내기 (ZIP)") })
+        assertTrue(all.any { it.contains("백업 가져오기 (ZIP)") })
     }
 
     @Test

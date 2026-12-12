@@ -29,7 +29,6 @@ import com.ju78young.tdworklog.data.LogEntry
 import com.ju78young.tdworklog.ui.Ui
 import com.ju78young.tdworklog.ui.dp
 import com.ju78young.tdworklog.ui.dpf
-import com.ju78young.tdworklog.google.GoogleAuth
 import com.ju78young.tdworklog.pdf.PdfExportFlow
 import com.ju78young.tdworklog.settings.AppPrefs
 import com.ju78young.tdworklog.update.UpdateChecker
@@ -60,12 +59,10 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
-        GoogleAuth.onAppForeground()
         reload()
     }
 
     override fun onPause() {
-        GoogleAuth.onAppBackground()
         super.onPause()
     }
 
