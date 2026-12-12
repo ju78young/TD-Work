@@ -11,8 +11,8 @@ android {
         applicationId = "com.ju78young.tdworklog"
         minSdk = 26
         targetSdk = 34
-        versionCode = 10103
-        versionName = "1.1.3"
+        versionCode = 10104
+        versionName = "1.1.4"
         // ML Kit 네이티브 라이브러리가 ABI마다 7~12MB라, 실제 폰용 두 가지만 담아 APK를 줄인다
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
     }

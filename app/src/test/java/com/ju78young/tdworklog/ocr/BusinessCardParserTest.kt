@@ -74,6 +74,63 @@ class BusinessCardParserTest {
     }
 
     @Test
+    fun `직책이 이름 앞에 있어도 이름 칸에 직책이 들어가지 않는다`() {
+        val parsed = BusinessCardParser.parse(
+            lines("가나다시스템(주)", "상무이사 홍길동", "010-1234-5678", "gildong@example.com")
+        )
+        assertEquals("홍길동", parsed.name)
+        assertEquals("상무이사", parsed.title)
+        assertTrue(parsed.organization.contains("가나다시스템"))
+    }
+
+    @Test
+    fun `전무이사와 계장도 직책으로 나눈다`() {
+        val a = BusinessCardParser.parse(lines("예시전자 주식회사", "김철수 전무이사"))
+        assertEquals("김철수", a.name)
+        assertEquals("전무이사", a.title)
+        val b = BusinessCardParser.parse(lines("예시전자 주식회사", "계장 이영희"))
+        assertEquals("이영희", b.name)
+        assertEquals("계장", b.title)
+    }
+
+    @Test
+    fun `이름이 잘려 일부만 읽혀도 직책이 이름이 되지 않는다`() {
+        // 사진 오른쪽이 잘려 이름이 한 글자만 남은 경우
+        val parsed = BusinessCardParser.parse(
+            listOf(
+                CardLine("가나다시스템(주)", 30),
+                CardLine("상무이사 홍", 60),
+                CardLine("010-1234-5678", 26)
+            )
+        )
+        assertEquals("상무이사", parsed.title)
+        assertTrue(parsed.name != "상무이사")
+        assertEquals("", parsed.name)
+    }
+
+    @Test
+    fun `직책만 읽히면 이름 칸은 비워 둔다`() {
+        val parsed = BusinessCardParser.parse(
+            lines("가나다시스템(주)", "상무이사", "010-1234-5678")
+        )
+        assertEquals("", parsed.name)
+        assertEquals("상무이사", parsed.title)
+    }
+
+    @Test
+    fun `이름과 직책이 붙어 있어도 나눈다`() {
+        val parsed = BusinessCardParser.parse(lines("예시솔루션 주식회사", "홍길동상무이사"))
+        assertEquals("홍길동", parsed.name)
+        assertEquals("상무이사", parsed.title)
+    }
+
+    @Test
+    fun `회사명 줄은 이름 후보가 되지 않는다`() {
+        val parsed = BusinessCardParser.parse(lines("주식회사", "010-1234-5678"))
+        assertEquals("", parsed.name)
+    }
+
+    @Test
     fun `전화번호 하이픈을 한국 꼴로 넣는다`() {
         assertEquals("010-1234-5678", BusinessCardParser.formatPhone("01012345678"))
         assertEquals("02-123-4567", BusinessCardParser.formatPhone("021234567"))

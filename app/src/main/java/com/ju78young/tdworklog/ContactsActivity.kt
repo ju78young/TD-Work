@@ -373,17 +373,29 @@ class ContactsActivity : ComponentActivity() {
 
         val form = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(20), dp(8), dp(20), dp(8))
+            setPadding(dp(20), dp(8), dp(20), dp(24))
         }
 
         // 사진 미리보기 + 사진 버튼
         form.addView(Ui.label(this, "명함 사진"), LinearLayout.LayoutParams(Ui.MATCH, Ui.WRAP))
         val photoView = ImageView(this).apply {
-            scaleType = ImageView.ScaleType.CENTER_CROP
+            // 명함 전체가 보이게 맞춘다(잘라내지 않음). 누르면 크게 보기에서 전체를 본다.
+            scaleType = ImageView.ScaleType.FIT_CENTER
+            adjustViewBounds = true
             background = Ui.round(Ui.alpha(Ui.ACCENT, 0.08f), dpf(12), Ui.LINE, dp(1))
-            contentDescription = "담당자 명함 사진 미리보기"
+            contentDescription = "담당자 명함 사진 미리보기. 누르면 크게 봅니다"
+            setOnClickListener {
+                val path = formState.photoPath
+                if (path.isNotBlank()) {
+                    startActivity(
+                        Intent(this@ContactsActivity, ViewerActivity::class.java)
+                            .putExtra(ViewerActivity.EXTRA_PHOTO_PATH, path)
+                            .putExtra(ViewerActivity.EXTRA_PHOTO_CAPTION, "명함 사진")
+                    )
+                }
+            }
         }
-        form.addView(photoView, LinearLayout.LayoutParams(Ui.MATCH, dp(180)))
+        form.addView(photoView, LinearLayout.LayoutParams(Ui.MATCH, dp(140)))
         val noPhoto = Ui.text(this, "사진이 없습니다. 명함 사진이나 얼굴 사진을 붙일 수 있어요.", 13f, Ui.SUB)
         form.addView(noPhoto, LinearLayout.LayoutParams(Ui.MATCH, Ui.WRAP).apply { topMargin = dp(8) })
 
@@ -476,7 +488,13 @@ class ContactsActivity : ComponentActivity() {
         }
         formState.refreshPhoto()
 
+        // 다이얼로그 안 ScrollView 는 높이를 정해 주지 않으면 내용 높이만큼 커져
+        // 아래 칸이 화면 밖으로 잘리고 스크롤도 안 된다. 화면 높이의 72% 로 묶는다.
+        val scrollHeight = (resources.displayMetrics.heightPixels * 0.72f).toInt()
         val scroll = ScrollView(this).apply {
+            isFillViewport = true
+            isVerticalScrollBarEnabled = true
+            layoutParams = FrameLayout.LayoutParams(Ui.MATCH, scrollHeight)
             addView(form, FrameLayout.LayoutParams(Ui.MATCH, Ui.WRAP))
         }
         val dialog = AlertDialog.Builder(this, android.R.style.Theme_Material_Light_Dialog_Alert)

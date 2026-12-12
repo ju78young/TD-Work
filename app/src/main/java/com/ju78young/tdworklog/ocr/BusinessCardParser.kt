@@ -45,8 +45,9 @@ object BusinessCardParser {
     )
 
     private val TITLES = listOf(
-        "대표이사", "부사장", "대표", "사장", "회장", "전무", "상무", "이사", "본부장", "센터장",
-        "실장", "팀장", "부장", "차장", "과장", "대리", "주임", "사원", "소장", "원장", "국장",
+        "대표이사", "상무이사", "전무이사", "상임이사", "사외이사", "부회장", "회장", "부사장",
+        "대표", "사장", "전무", "상무", "이사", "감사", "고문", "본부장", "센터장",
+        "실장", "팀장", "부장", "차장", "과장", "대리", "주임", "사원", "계장", "소장", "원장", "국장",
         "처장", "단장", "부장급", "수석연구원", "책임연구원", "선임연구원", "연구원",
         "수석", "선임", "책임", "교수", "박사", "기술사", "기사", "엔지니어", "매니저",
         "감독", "기자", "아나운서", "프로듀서", "PD", "변호사", "세무사", "회계사",
@@ -66,6 +67,12 @@ object BusinessCardParser {
         "본부", "부서", "사업부", "영업부", "기술부", "관리부", "지원부", "개발팀", "기술팀",
         "영업팀", "지원팀", "운영팀", "기획팀", "제작팀", "보도팀", "팀", "센터", "연구소"
     ).sortedByDescending { it.length }
+
+    // 이름으로 오인하기 쉬운 업무 낱말
+    private val NON_NAME_WORDS = listOf(
+        "영업", "기술", "관리", "지원", "개발", "기획", "제작", "보도", "운영", "총무",
+        "사업", "고객", "상담", "문의", "안내", "대표전화", "고객센터", "고객지원"
+    )
 
     private val ADDRESS_HINT = Regex(
         """(특별시|광역시|특별자치시|특별자치도|[가-힣]+[시군구]\s|[가-힣]+[읍면동리]\s|로\s*\d|길\s*\d|번지|우편번호|\(\d{5}\))"""
@@ -113,20 +120,15 @@ object BusinessCardParser {
             rest += CardLine(text, line.height)
         }
 
-        // 직책: 직책 낱말이 든 줄. 이름과 한 줄이면 이름 부분만 남긴다.
+        // 직책: 직책 낱말이 든 줄에서 직책만 떼어 낸다. 이름과 한 줄이면 이름 부분만 남긴다.
+        // 직책을 이미 찾았어도 다른 줄의 직책 낱말은 떼어 내, 이름 후보로 새지 않게 한다.
         var title = ""
         var name = ""
         val afterTitle = ArrayList<CardLine>()
         for (line in rest) {
-            val found = TITLES.firstOrNull { t ->
-                line.text == t || line.text.endsWith(" $t") || line.text.startsWith("$t ") ||
-                    line.text.endsWith(t) && line.text.length <= t.length + 5
-            }
-            if (found != null && title.isEmpty()) {
-                title = found
-                val remainder = line.text
-                    .removeSuffix(found).removePrefix(found)
-                    .trim().trim('|', '·', '-', '/', ' ')
+            val (foundTitle, remainder) = splitTitle(line.text)
+            if (foundTitle != null) {
+                if (title.isEmpty()) title = foundTitle
                 if (remainder.isNotBlank()) afterTitle += CardLine(remainder, line.height)
             } else {
                 afterTitle += line
@@ -176,22 +178,61 @@ object BusinessCardParser {
         )
     }
 
-    /** 한 줄에서 이름으로 볼 만한 부분을 뽑는다. 없으면 null. */
+    /**
+     * 한 줄에서 직책 낱말을 떼어 낸다. 직책이 없으면 (null, 원래 줄).
+     * "상무이사 홍길동", "홍길동 상무이사", 붙여 쓴 "홍길동상무이사" 모두 나눈다.
+     * 회사 낱말이 든 줄은 회사명으로 보고 직책을 떼지 않는다.
+     */
+    private fun splitTitle(text: String): Pair<String?, String> {
+        if (ORG_WORDS.any { text.contains(it) }) return null to text
+        val tokens = text.split(' ').filter { it.isNotBlank() }
+        for ((index, token) in tokens.withIndex()) {
+            val cleaned = token.trim('|', '·', '-', '/', '(', ')')
+            if (cleaned in TITLES) {
+                val remainder = tokens.filterIndexed { i, _ -> i != index }
+                    .joinToString(" ").trim().trim('|', '·', '-', '/', ' ')
+                return cleaned to remainder
+            }
+            // 이름과 직책이 붙어 한 낱말이 된 경우: 앞뒤 어느 쪽이든 직책을 떼고
+            // 남은 부분이 한글 2~4자(이름 꼴)일 때만 나눈다.
+            for (t in TITLES) {
+                if (cleaned.length <= t.length) continue
+                val restPart = when {
+                    cleaned.startsWith(t) -> cleaned.removePrefix(t)
+                    cleaned.endsWith(t) -> cleaned.removeSuffix(t)
+                    else -> continue
+                }
+                if (restPart.matches(Regex("""[가-힣]{2,4}""")) && restPart !in TITLES) {
+                    val others = tokens.filterIndexed { i, _ -> i != index }
+                    val remainder = (listOf(restPart) + others).joinToString(" ").trim()
+                    return t to remainder
+                }
+            }
+        }
+        return null to text
+    }
+
+    /** 한 줄에서 이름으로 볼 만한 부분을 뽑는다. 없으면 null. 직책·회사·부서 낱말은 이름이 아니다. */
     private fun nameCandidate(text: String): String? {
         val cleaned = text.trim().trim('|', '·', '-', '/', '(', ')')
         if (cleaned in TITLES) return null
-        // 띄어 쓴 한글 이름: "홍 길 동" → "홍길동"
-        val spaced = cleaned.replace(" ", "")
-        if (spaced.matches(Regex("""[가-힣]{2,4}"""))) return spaced
-        // "홍길동" 단독 줄
-        if (cleaned.matches(Regex("""[가-힣]{2,4}"""))) return cleaned
         // 소속·부서 낱말이 든 줄은 이름이 아니다
         if (ORG_WORDS.any { cleaned.contains(it) } || DEPT_WORDS.any { cleaned.endsWith(it) }) return null
+        // 직책 낱말이 섞인 줄은 이름 후보로 쓰지 않는다(직책은 splitTitle 에서 이미 뗐다)
+        val tokens = cleaned.split(' ').filter { it.isNotBlank() }
+        if (tokens.any { it.trim('|', '·', '-', '/', '(', ')') in TITLES }) return null
+        // 띄어 쓴 한글 이름: "홍 길 동" → "홍길동"
+        val spaced = cleaned.replace(" ", "")
+        if (spaced.matches(Regex("""[가-힣]{2,4}""")) && spaced !in TITLES &&
+            spaced !in NON_NAME_WORDS
+        ) return spaced
         // 영문 이름: "Gildong Hong" / "Hong Gil Dong"
         if (cleaned.matches(Regex("""[A-Z][a-z]+(?:\s[A-Z][a-z]+){1,2}"""))) return cleaned
-        // 한 줄 앞부분의 한글 이름 + 나머지(직책 등은 이미 뺐다)
-        val head = Regex("""^([가-힣]{2,4})(\s|$)""").find(cleaned)?.groupValues?.get(1)
-        if (head != null && cleaned.length <= 12) return head
+        // 낱말 중 한글 2~4자 이름 꼴이 있으면 그 낱말을 이름으로 본다
+        val word = tokens.firstOrNull {
+            it.matches(Regex("""[가-힣]{2,4}""")) && it !in TITLES && it !in NON_NAME_WORDS
+        }
+        if (word != null && cleaned.length <= 12) return word
         return null
     }
 

@@ -88,12 +88,17 @@ class ZoomableImageView(context: Context) : View(context) {
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
         super.onSizeChanged(w, h, oldw, oldh)
         computeFit()
+        invalidate()
     }
 
     private fun computeFit() {
         val b = bitmap ?: return
-        if (width == 0 || height == 0 || b.width == 0) return
-        fit = min(width.toFloat() / b.width, height.toFloat() / b.height)
+        if (width == 0 || height == 0 || b.width == 0 || b.height == 0) return
+        // 사진 전체가 화면 안에 다 보이게 맞춘다(잘라내지 않음). 가장자리에 작은 여백을 둔다.
+        val margin = resources.displayMetrics.density * 8f
+        val availW = (width - margin * 2).coerceAtLeast(1f)
+        val availH = (height - margin * 2).coerceAtLeast(1f)
+        fit = min(availW / b.width, availH / b.height)
         clamp()
     }
 
