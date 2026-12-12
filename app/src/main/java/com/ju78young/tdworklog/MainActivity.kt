@@ -108,20 +108,24 @@ class MainActivity : ComponentActivity() {
         val header = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(18), dp(14), dp(10), dp(4))
+            setPadding(dp(16), dp(8), dp(8), dp(4))
         }
         val titles = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         titles.addView(Ui.text(this, "TD 업무일지", 23f, Ui.TEXT, true))
         subtitle = Ui.text(this, "", 13f, Ui.SUB)
         titles.addView(subtitle, LinearLayout.LayoutParams(Ui.WRAP, Ui.WRAP).apply { topMargin = dp(3) })
         header.addView(titles, LinearLayout.LayoutParams(0, Ui.WRAP, 1f))
-        val settings = Ui.text(this, "설정", 14f, Ui.SUB, true).apply {
-            setPadding(dp(10), dp(10), dp(6), dp(10))
+        val contacts = Ui.textButton(this, "담당자", Ui.ACCENT, 14f).apply {
+            contentDescription = "담당자 명함 열기"
+            setOnClickListener { startActivity(Intent(this@MainActivity, ContactsActivity::class.java)) }
+        }
+        header.addView(contacts)
+        val settings = Ui.textButton(this, "설정", Ui.SUB, 14f).apply {
             setOnClickListener { startActivity(Intent(this@MainActivity, SettingsActivity::class.java)) }
         }
         header.addView(settings)
-        val pdf = Ui.text(this, "PDF", 14f, Ui.ACCENT, true).apply {
-            setPadding(dp(10), dp(10), dp(12), dp(10))
+        val pdf = Ui.textButton(this, "PDF", Ui.ACCENT, 14f).apply {
+            contentDescription = "전체 일지 PDF 내보내기"
             setOnClickListener { PdfExportFlow.book(this@MainActivity) }
         }
         header.addView(pdf)
@@ -130,13 +134,15 @@ class MainActivity : ComponentActivity() {
         // 검색창
         val searchWrap = LinearLayout(this).apply { setPadding(dp(16), dp(4), dp(16), dp(8)) }
         val search = EditText(this).apply {
-            hint = "제목·내용·표 값 검색"
+            hint = "제목·내용·표 값·담당자 검색"
+            contentDescription = "업무일지 검색"
             setSingleLine(true)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
             setTextColor(Ui.TEXT)
-            setHintTextColor(0xFF98A2B3.toInt())
+            setHintTextColor(Ui.HINT)
             background = Ui.round(Ui.CARD, dpf(12), Ui.LINE, dp(1))
-            setPadding(dp(14), dp(11), dp(14), dp(11))
+            minHeight = dp(56)
+            setPadding(dp(16), dp(12), dp(16), dp(12))
             imeOptions = EditorInfo.IME_ACTION_SEARCH
             addTextChangedListener(object : TextWatcher {
                 override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
@@ -158,8 +164,11 @@ class MainActivity : ComponentActivity() {
             setPadding(dp(16), 0, dp(16), dp(8))
         }
         for (name in listOf(Categories.ALL) + Categories.list) {
-            val chip = Ui.text(this, name, 13f, Ui.SUB, true).apply {
-                setPadding(dp(13), dp(7), dp(13), dp(7))
+            val chip = Ui.text(this, name, 14f, Ui.SUB, true).apply {
+                gravity = Gravity.CENTER
+                minHeight = dp(Ui.TOUCH_DP)
+                setPadding(dp(16), dp(12), dp(16), dp(12))
+                contentDescription = "$name 분류"
                 setOnClickListener {
                     category = name
                     paintChips()
@@ -167,7 +176,7 @@ class MainActivity : ComponentActivity() {
                 }
             }
             chips[name] = chip
-            chipRow.addView(chip, LinearLayout.LayoutParams(Ui.WRAP, Ui.WRAP).apply { rightMargin = dp(7) })
+            chipRow.addView(chip, LinearLayout.LayoutParams(Ui.WRAP, Ui.WRAP).apply { rightMargin = dp(8) })
         }
         chipScroll.addView(chipRow)
         column.addView(chipScroll, LinearLayout.LayoutParams(Ui.MATCH, Ui.WRAP))
@@ -202,9 +211,12 @@ class MainActivity : ComponentActivity() {
         )
 
         // 새 일지 버튼
-        val fab = Ui.text(this, "＋  새 일지", 15f, Color.WHITE, true).apply {
+        val fab = Ui.text(this, "새 일지", 16f, Color.WHITE, true).apply {
+            gravity = Gravity.CENTER
+            minHeight = dp(56)
+            contentDescription = "새 업무일지 작성"
             background = Ui.round(Ui.ACCENT, dpf(26))
-            setPadding(dp(18), dp(13), dp(20), dp(13))
+            setPadding(dp(24), dp(16), dp(24), dp(16))
             elevation = dpf(6)
             setOnClickListener { startActivity(Intent(this@MainActivity, EditActivity::class.java)) }
         }
@@ -255,7 +267,7 @@ class MainActivity : ComponentActivity() {
         emptyView.text = if (searching) {
             "검색 결과가 없습니다.\n다른 낱말로 찾아보세요."
         } else {
-            "아직 내 일지가 없습니다.\n＋ 새 일지로 첫 기록을 남겨 보세요."
+            "아직 내 일지가 없습니다.\n새 일지로 첫 기록을 남겨 보세요."
         }
         emptyView.visibility = if (rows.isEmpty()) View.VISIBLE else View.GONE
 
@@ -307,7 +319,7 @@ class MainActivity : ComponentActivity() {
         private fun itemView(entry: LogEntry): View {
             val holder = FrameLayout(this@MainActivity)
             val card = Ui.card(this@MainActivity)
-            card.setPadding(dp(15), dp(13), dp(15), dp(13))
+            card.setPadding(dp(16), dp(16), dp(16), dp(16))
 
             val top = LinearLayout(this@MainActivity).apply {
                 orientation = LinearLayout.HORIZONTAL
@@ -348,7 +360,7 @@ class MainActivity : ComponentActivity() {
             }
 
             holder.addView(card, FrameLayout.LayoutParams(Ui.MATCH, Ui.WRAP))
-            holder.setPadding(0, 0, 0, dp(10))
+            holder.setPadding(0, 0, 0, dp(12))
             return holder
         }
     }

@@ -17,7 +17,8 @@ data class LogEntry(
     val isBuiltin: Boolean = false,
     val sortOrder: Int = 0,
     val updatedAt: Long = 0L,
-    val photoCount: Int = 0
+    val photoCount: Int = 0,
+    val contactId: Long = 0L
 ) {
     fun isEmpty(): Boolean = title.isBlank()
 
@@ -35,6 +36,32 @@ data class LogEntry(
 
     fun hasBody(): Boolean =
         symptom.isNotBlank() || cause.isNotBlank() || action.isNotBlank() || memo.isNotBlank()
+}
+
+/** 담당자 명함·연락처. 실제 값은 사용자가 앱에서 입력한다. */
+data class ContactPerson(
+    val id: Long = 0L,
+    val name: String = "",
+    val organization: String = "",
+    val title: String = "",
+    val phone: String = "",
+    val email: String = "",
+    val memo: String = "",
+    val updatedAt: Long = 0L
+) {
+    fun affiliationLabel(): String = listOf(organization, title)
+        .map { it.trim() }.filter { it.isNotEmpty() }.joinToString(" · ")
+
+    fun contactLabel(): String = listOf(phone, email)
+        .map { it.trim() }.filter { it.isNotEmpty() }.joinToString(" · ")
+
+    fun isSamePerson(other: ContactPerson): Boolean =
+        name.trim() == other.name.trim() &&
+            organization.trim() == other.organization.trim() &&
+            title.trim() == other.title.trim() &&
+            phone.trim() == other.phone.trim() &&
+            email.trim() == other.email.trim() &&
+            memo.trim() == other.memo.trim()
 }
 
 /** 사진 한 장. isAsset=true 이면 앱에 기본 탑재된 assets/seed/ 안의 파일이다. */
@@ -148,13 +175,13 @@ object Categories {
     val list = listOf("계통도", "스위처", "서버/네트워크", "유튜브/송출", "스튜디오/장비", "트러블슈팅", "기타")
 
     fun color(category: String): Int = when (category) {
-        "계통도" -> 0xFF6C4CF1.toInt()
-        "스위처" -> 0xFF2B7DE9.toInt()
-        "서버/네트워크" -> 0xFF128C6E.toInt()
-        "유튜브/송출" -> 0xFFD93B3B.toInt()
-        "스튜디오/장비" -> 0xFFD97706.toInt()
-        "트러블슈팅" -> 0xFFC0268C.toInt()
-        else -> 0xFF64748B.toInt()
+        "계통도" -> 0xFF5B21B6.toInt()
+        "스위처" -> 0xFF1D4ED8.toInt()
+        "서버/네트워크" -> 0xFF047857.toInt()
+        "유튜브/송출" -> 0xFFB91C1C.toInt()
+        "스튜디오/장비" -> 0xFF92400E.toInt()
+        "트러블슈팅" -> 0xFF9D174D.toInt()
+        else -> 0xFF475569.toInt()
     }
 
     fun normalize(raw: String?): String {

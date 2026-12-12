@@ -24,6 +24,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.FileProvider
 import com.ju78young.tdworklog.data.Categories
+import com.ju78young.tdworklog.data.ContactPerson
 import com.ju78young.tdworklog.data.LogAttachment
 import com.ju78young.tdworklog.data.LogDb
 import com.ju78young.tdworklog.data.LogEntry
@@ -88,6 +89,8 @@ class EditActivity : ComponentActivity() {
     private lateinit var actionEt: EditText
     private lateinit var memoEt: EditText
     private lateinit var dateTv: TextView
+    private lateinit var contactTv: TextView
+    private var contactId: Long = 0L
     private lateinit var blocksBox: LinearLayout
     private lateinit var busy: TextView
 
@@ -128,6 +131,11 @@ class EditActivity : ComponentActivity() {
         renderBlocks()
     }
 
+    override fun onResume() {
+        super.onResume()
+        if (::contactTv.isInitialized) renderContact()
+    }
+
     // ------------------------------------------------------------------ 화면
 
     private fun buildUi(): View {
@@ -138,16 +146,14 @@ class EditActivity : ComponentActivity() {
         val bar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(8), dp(10), dp(10), dp(6))
+            setPadding(dp(8), dp(8), dp(8), dp(4))
         }
-        bar.addView(Ui.text(this, "취소", 15f, Ui.SUB, true).apply {
-            setPadding(dp(12), dp(8), dp(12), dp(8))
+        bar.addView(Ui.textButton(this, "취소", Ui.SUB).apply {
             setOnClickListener { askCancel() }
         })
         val barTitle = Ui.text(this, "새 일지", 16f, Ui.TEXT, true)
         bar.addView(barTitle, LinearLayout.LayoutParams(0, Ui.WRAP, 1f).apply { gravity = Gravity.CENTER })
-        bar.addView(Ui.text(this, "저장", 15f, Ui.ACCENT, true).apply {
-            setPadding(dp(12), dp(8), dp(12), dp(8))
+        bar.addView(Ui.textButton(this, "저장", Ui.ACCENT).apply {
             setOnClickListener { save() }
         })
         column.addView(bar)
@@ -165,7 +171,7 @@ class EditActivity : ComponentActivity() {
         form.addView(Ui.label(this, "제목"))
         titleEt = field("예) W/B-2 리피터 고장 시 대체 조치", false)
         form.addView(titleEt, LinearLayout.LayoutParams(Ui.MATCH, Ui.WRAP))
-        form.addView(Ui.text(this, "무엇이 안 됐는지·고장인지 한 줄로 적습니다.", 12f, Ui.SUB),
+        form.addView(Ui.text(this, "무엇이 안 됐는지·고장인지 한 줄로 적습니다.", 13f, Ui.SUB),
             LinearLayout.LayoutParams(Ui.MATCH, Ui.WRAP).apply { topMargin = dp(5) })
 
         // 카테고리
@@ -174,15 +180,18 @@ class EditActivity : ComponentActivity() {
         val chipScroll = android.widget.HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false }
         chipScroll.addView(chipRow)
         for (name in Categories.list) {
-            val chip = Ui.text(this, name, 13f, Ui.SUB, true).apply {
-                setPadding(dp(12), dp(7), dp(12), dp(7))
+            val chip = Ui.text(this, name, 14f, Ui.SUB, true).apply {
+                gravity = Gravity.CENTER
+                minHeight = dp(Ui.TOUCH_DP)
+                setPadding(dp(16), dp(12), dp(16), dp(12))
+                contentDescription = "$name 분류"
                 setOnClickListener {
                     category = name
                     paintChips()
                 }
             }
             chips[name] = chip
-            chipRow.addView(chip, LinearLayout.LayoutParams(Ui.WRAP, Ui.WRAP).apply { rightMargin = dp(7) })
+            chipRow.addView(chip, LinearLayout.LayoutParams(Ui.WRAP, Ui.WRAP).apply { rightMargin = dp(8) })
         }
         form.addView(chipScroll, LinearLayout.LayoutParams(Ui.MATCH, Ui.WRAP))
         paintChips()
@@ -190,11 +199,31 @@ class EditActivity : ComponentActivity() {
         // 날짜
         form.addView(Ui.label(this, "날짜"), LinearLayout.LayoutParams(Ui.MATCH, Ui.WRAP).apply { topMargin = dp(16) })
         dateTv = Ui.text(this, "", 16f, Ui.TEXT).apply {
-            background = Ui.round(Ui.CARD, dpf(10), Ui.LINE, dp(1))
-            setPadding(dp(14), dp(12), dp(14), dp(12))
+            background = Ui.round(Ui.CARD, dpf(12), Ui.LINE, dp(1))
+            gravity = Gravity.CENTER_VERTICAL
+            minHeight = dp(56)
+            setPadding(dp(16), dp(12), dp(16), dp(12))
+            contentDescription = "날짜 선택"
             setOnClickListener { pickDate() }
         }
         form.addView(dateTv, LinearLayout.LayoutParams(Ui.MATCH, Ui.WRAP))
+
+        // 담당자 명함 연결
+        form.addView(Ui.label(this, "담당자"), LinearLayout.LayoutParams(Ui.MATCH, Ui.WRAP).apply { topMargin = dp(16) })
+        contactTv = Ui.text(this, "담당자 선택", 16f, Ui.TEXT).apply {
+            background = Ui.round(Ui.CARD, dpf(12), Ui.LINE, dp(1))
+            gravity = Gravity.CENTER_VERTICAL
+            minHeight = dp(56)
+            setPadding(dp(16), dp(12), dp(16), dp(12))
+            contentDescription = "담당자 선택"
+            setOnClickListener { pickContact() }
+        }
+        form.addView(contactTv, LinearLayout.LayoutParams(Ui.MATCH, Ui.WRAP))
+        form.addView(
+            Ui.text(this, "담당자를 붙이면 상세 화면과 PDF에 명함·연락처가 함께 나옵니다.", 13f, Ui.SUB)
+                .apply { setLineSpacing(dp(4).toFloat(), 1f) },
+            LinearLayout.LayoutParams(Ui.MATCH, Ui.WRAP).apply { topMargin = dp(8) }
+        )
 
         // 내용
         form.addView(Ui.label(this, "증상 · 상황"), LinearLayout.LayoutParams(Ui.MATCH, Ui.WRAP).apply { topMargin = dp(16) })
@@ -216,27 +245,27 @@ class EditActivity : ComponentActivity() {
         // 기록 블록
         form.addView(Ui.label(this, "조치 기록 — 사진 · 표"), LinearLayout.LayoutParams(Ui.MATCH, Ui.WRAP).apply { topMargin = dp(20) })
         val buttons = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        buttons.addView(Ui.button(this, "📷 촬영", Ui.alpha(Ui.ACCENT, 0.10f), Ui.ACCENT).apply {
+        buttons.addView(Ui.button(this, "사진 촬영", Ui.alpha(Ui.ACCENT, 0.10f), Ui.ACCENT).apply {
             setOnClickListener { shoot() }
         }, LinearLayout.LayoutParams(0, Ui.WRAP, 1f).apply { rightMargin = dp(4) })
-        buttons.addView(Ui.button(this, "🖼 갤러리", Ui.alpha(Ui.ACCENT, 0.10f), Ui.ACCENT).apply {
+        buttons.addView(Ui.button(this, "갤러리", Ui.alpha(Ui.ACCENT, 0.10f), Ui.ACCENT).apply {
             setOnClickListener { pickImages.launch(arrayOf("image/*")) }
         }, LinearLayout.LayoutParams(0, Ui.WRAP, 1f).apply { leftMargin = dp(4); rightMargin = dp(4) })
-        buttons.addView(Ui.button(this, "＋ 표", Ui.alpha(Ui.ACCENT, 0.10f), Ui.ACCENT).apply {
+        buttons.addView(Ui.button(this, "표 추가", Ui.alpha(Ui.ACCENT, 0.10f), Ui.ACCENT).apply {
             setOnClickListener { addTable() }
         }, LinearLayout.LayoutParams(0, Ui.WRAP, 1f).apply { leftMargin = dp(4) })
         form.addView(buttons, LinearLayout.LayoutParams(Ui.MATCH, Ui.WRAP).apply { topMargin = dp(2) })
 
-        form.addView(Ui.button(this, "📎 파일 첨부 (PDF·HWP·DOCX·XLSX·TXT·ZIP)", Ui.alpha(Ui.ACCENT, 0.10f), Ui.ACCENT).apply {
+        form.addView(Ui.button(this, "파일 첨부 (PDF·HWP·DOCX·XLSX·TXT·ZIP)", Ui.alpha(Ui.ACCENT, 0.10f), Ui.ACCENT).apply {
             gravity = Gravity.CENTER
             setOnClickListener { pickAttachment.launch(arrayOf("*/*")) }
         }, LinearLayout.LayoutParams(Ui.MATCH, Ui.WRAP).apply { topMargin = dp(8) })
         form.addView(
-            Ui.text(this, "고른 파일은 원본 이름·확장자 그대로 앱 안에 복사되고, 상세 화면에서 바로 열거나 공유할 수 있습니다.", 12f, Ui.SUB),
+            Ui.text(this, "고른 파일은 원본 이름·확장자 그대로 앱 안에 복사되고, 상세 화면에서 바로 열거나 공유할 수 있습니다.", 13f, Ui.SUB),
             LinearLayout.LayoutParams(Ui.MATCH, Ui.WRAP).apply { topMargin = dp(5) }
         )
 
-        busy = Ui.text(this, "", 12f, Ui.SUB)
+        busy = Ui.text(this, "", 13f, Ui.SUB)
         form.addView(busy, LinearLayout.LayoutParams(Ui.MATCH, Ui.WRAP).apply { topMargin = dp(6) })
 
         blocksBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
@@ -249,9 +278,10 @@ class EditActivity : ComponentActivity() {
         this.hint = hint
         setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
         setTextColor(Ui.TEXT)
-        setHintTextColor(0xFF9AA3AF.toInt())
-        background = Ui.round(Ui.CARD, dpf(10), Ui.LINE, dp(1))
-        setPadding(dp(14), dp(11), dp(14), dp(11))
+        setHintTextColor(Ui.HINT)
+        background = Ui.round(Ui.CARD, dpf(12), Ui.LINE, dp(1))
+        minHeight = dp(56)
+        setPadding(dp(16), dp(12), dp(16), dp(12))
         if (multiline) {
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE
             minLines = 3
@@ -268,18 +298,27 @@ class EditActivity : ComponentActivity() {
         setText(value)
         setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
         setTextColor(Ui.TEXT)
-        setHintTextColor(0xFF9AA3AF.toInt())
-        background = Ui.round(0xFFF7F8FA.toInt(), dpf(8), Ui.LINE, dp(1))
-        setPadding(dp(9), dp(7), dp(9), dp(7))
+        setHintTextColor(Ui.HINT)
+        background = Ui.round(0xFFF7F8FA.toInt(), dpf(12), Ui.LINE, dp(1))
+        minHeight = dp(Ui.TOUCH_DP)
+        setPadding(dp(12), dp(12), dp(12), dp(12))
         inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE
         minLines = lines
         gravity = Gravity.TOP
     }
 
     private fun miniButton(label: String, onClick: () -> Unit): TextView =
-        Ui.text(this, label, 12f, Ui.SUB, true).apply {
-            background = Ui.round(0xFFF2F4F7.toInt(), dpf(8), Ui.LINE, dp(1))
-            setPadding(dp(9), dp(5), dp(9), dp(5))
+        Ui.text(this, label, 14f, Ui.SUB, true).apply {
+            background = Ui.round(0xFFF2F4F7.toInt(), dpf(12), Ui.LINE, dp(1))
+            gravity = Gravity.CENTER
+            minWidth = dp(Ui.TOUCH_DP)
+            minHeight = dp(Ui.TOUCH_DP)
+            setPadding(dp(12), dp(12), dp(12), dp(12))
+            contentDescription = when (label) {
+                "↑" -> "위로 이동"
+                "↓" -> "아래로 이동"
+                else -> label
+            }
             setOnClickListener { onClick() }
         }
 
@@ -289,6 +328,51 @@ class EditActivity : ComponentActivity() {
             chip.background = if (on) Ui.round(Ui.ACCENT, dpf(20)) else Ui.round(Ui.CARD, dpf(20), Ui.LINE, dp(1))
             chip.setTextColor(if (on) Color.WHITE else Ui.SUB)
         }
+    }
+
+    private fun renderContact() {
+        val contact = db.contact(contactId)
+        if (contact == null) {
+            contactId = 0L
+            contactTv.text = "담당자 선택 (없음)"
+            contactTv.setTextColor(Ui.SUB)
+            return
+        }
+        val detail = listOf(contact.affiliationLabel(), contact.contactLabel())
+            .filter { it.isNotBlank() }.joinToString(" · ")
+        contactTv.text = if (detail.isBlank()) contact.name else "${contact.name} · $detail"
+        contactTv.setTextColor(Ui.TEXT)
+    }
+
+    private fun pickContact() {
+        val contacts = db.contacts()
+        val labels = ArrayList<String>()
+        labels += "담당자 없음"
+        contacts.forEach { contact ->
+            val detail = listOf(contact.affiliationLabel(), contact.contactLabel())
+                .filter { it.isNotBlank() }.joinToString(" · ")
+            labels += if (detail.isBlank()) contact.name else "${contact.name} · $detail"
+        }
+        labels += "담당자 명함 관리 · 추가"
+        AlertDialog.Builder(this, android.R.style.Theme_Material_Light_Dialog_Alert)
+            .setTitle("담당자 선택")
+            .setItems(labels.toTypedArray()) { _, which ->
+                when {
+                    which == 0 -> {
+                        contactId = 0L
+                        renderContact()
+                    }
+                    which == labels.lastIndex -> {
+                        startActivity(Intent(this, ContactsActivity::class.java))
+                    }
+                    else -> {
+                        contactId = contacts[which - 1].id
+                        renderContact()
+                    }
+                }
+            }
+            .setNegativeButton("취소", null)
+            .show()
     }
 
     // ------------------------------------------------------------------ 기존 값
@@ -301,6 +385,7 @@ class EditActivity : ComponentActivity() {
         sortOrder = e.sortOrder
         category = e.category
         date = e.date
+        contactId = e.contactId
         titleEt.setText(e.title)
         symptomEt.setText(e.symptom)
         causeEt.setText(e.cause)
@@ -350,7 +435,7 @@ class EditActivity : ComponentActivity() {
         blocksBox.removeAllViews()
         if (blocks.isEmpty()) {
             blocksBox.addView(
-                Ui.text(this, "촬영·갤러리로 사진을 붙이면 사진 아래에 설명을 적을 수 있고, ＋표로 표를 넣을 수 있습니다.", 12f, Ui.SUB),
+                Ui.text(this, "사진 촬영·갤러리로 사진을 붙이면 사진 아래에 설명을 적을 수 있고, 표 추가로 표를 넣을 수 있습니다.", 13f, Ui.SUB),
                 LinearLayout.LayoutParams(Ui.MATCH, Ui.WRAP).apply { topMargin = dp(10) }
             )
             return
@@ -436,7 +521,8 @@ class EditActivity : ComponentActivity() {
                     setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
                     setTextColor(Ui.TEXT)
                     setSingleLine(true)
-                    setPadding(dp(7), dp(6), dp(7), dp(6))
+                    minHeight = dp(Ui.TOUCH_DP)
+                    setPadding(dp(8), dp(12), dp(8), dp(12))
                     background = Ui.round(
                         if (isHead) Ui.alpha(Ui.ACCENT, 0.09f) else Color.WHITE,
                         0f, Ui.LINE, dp(1)
@@ -495,7 +581,7 @@ class EditActivity : ComponentActivity() {
             gravity = Gravity.CENTER_VERTICAL
         }
         row.addView(
-            Ui.text(this, "📎", 18f, Ui.SUB).apply { setPadding(0, 0, dp(8), 0) },
+            Ui.pill(this, "첨부", Ui.ACCENT).apply { setPadding(0, 0, dp(8), 0) },
             LinearLayout.LayoutParams(Ui.WRAP, Ui.WRAP)
         )
         val info = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
@@ -687,7 +773,8 @@ class EditActivity : ComponentActivity() {
             keywords = keywords,
             page = page,
             isBuiltin = isBuiltin,
-            sortOrder = sortOrder
+            sortOrder = sortOrder,
+            contactId = contactId
         )
 
         val id: Long = if (entryId > 0L) {

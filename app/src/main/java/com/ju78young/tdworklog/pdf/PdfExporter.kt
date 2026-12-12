@@ -11,6 +11,7 @@ import android.text.StaticLayout
 import android.text.TextPaint
 import android.text.TextUtils
 import com.ju78young.tdworklog.data.Categories
+import com.ju78young.tdworklog.data.ContactPerson
 import com.ju78young.tdworklog.data.LogAttachment
 import com.ju78young.tdworklog.data.LogDb
 import com.ju78young.tdworklog.data.LogEntry
@@ -74,6 +75,17 @@ class PdfExporter(
         /** PDF 본문에 인쇄할 첨부 파일 목록(번호 · 파일명 · 용량) */
         fun attachmentLines(files: List<LogAttachment>): List<String> =
             files.mapIndexed { i, f -> "${i + 1}. ${f.name}   (${f.sizeLabel()})" }
+
+        /** PDF 담당자 명함에 인쇄할 줄. 빈 칸은 빼고, 연락처 란을 따로 둔다. */
+        fun contactLines(contact: ContactPerson): List<String> {
+            val lines = ArrayList<String>()
+            lines += contact.name
+            if (contact.affiliationLabel().isNotBlank()) lines += contact.affiliationLabel()
+            if (contact.phone.isNotBlank()) lines += "전화  ${contact.phone}"
+            if (contact.email.isNotBlank()) lines += "이메일  ${contact.email}"
+            if (contact.memo.isNotBlank()) lines += contact.memo
+            return lines
+        }
     }
 
     data class Result(val file: File, val pages: Int, val entries: Int)
@@ -82,7 +94,8 @@ class PdfExporter(
         val entry: LogEntry,
         val photos: List<LogPhoto>,
         val tables: List<LogTable>,
-        val files: List<LogAttachment> = emptyList()
+        val files: List<LogAttachment> = emptyList(),
+        val contact: ContactPerson? = null
     )
 
     /** 사진 설명 한 장 — 그릴 레이아웃과 실제로 잡아 둘 높이(최대 2줄) */
@@ -91,7 +104,7 @@ class PdfExporter(
     /** 일지 한 건을 PDF 로. 실패하면 null */
     fun exportEntry(entryId: Long, out: File): Result? {
         val e = db.get(entryId) ?: return null
-        return write(listOf(Doc(e, db.photos(e.id), db.tables(e.id), db.attachments(e.id))), out, cover = false)
+        return write(listOf(Doc(e, db.photos(e.id), db.tables(e.id), db.attachments(e.id), db.contact(e.contactId))), out, cover = false)
     }
 
     /** 전체(또는 고른) 일지를 한 권으로. onProgress(끝난 일지 수, 전체) */
@@ -101,7 +114,7 @@ class PdfExporter(
         onProgress: ((Int, Int) -> Unit)? = null
     ): Result {
         val entries = if (ids == null) db.list("", Categories.ALL) else ids.mapNotNull { db.get(it) }
-        val docs = entries.map { Doc(it, db.photos(it.id), db.tables(it.id), db.attachments(it.id)) }
+        val docs = entries.map { Doc(it, db.photos(it.id), db.tables(it.id), db.attachments(it.id), db.contact(it.contactId)) }
         return write(docs, out, cover = true, onProgress = onProgress)
     }
 
@@ -389,6 +402,8 @@ class PdfExporter(
             flow(pTitle, e.title, gapAfter = 4f)
             rule(gapBefore = 2f, gapAfter = 14f)
 
+            d.contact?.let { contactBlock(it) }
+
             section("현상 · 상황", e.symptom)
             section("원인 · 배경", e.cause)
             section("조치 · 내용", e.action)
@@ -433,6 +448,36 @@ class PdfExporter(
                 flushPhotos()
             }
             y += 6f
+        }
+
+        /** 담당자 명함 — 이름·소속·직책과 연락처(전화·이메일)를 상자 안에 인쇄한다. */
+        private fun contactBlock(contact: ContactPerson) {
+            val lines = contactLines(contact)
+            if (lines.isEmpty()) return
+            flow(pSection, "담당자", gapBefore = 4f, gapAfter = 6f)
+            val innerW = CONTENT_W - 24f
+            val layouts = lines.mapIndexed { index, line ->
+                layout(if (index == 0) pSub else pBody, line, innerW, 1.35f)
+            }
+            val boxH = layouts.sumOf { it.height } + (layouts.size - 1) * 3 + 20
+            ensure(boxH.toFloat())
+            val top = y
+            val c = canvas
+            if (!dry && c != null) {
+                fillPaint.color = 0xFFF7F9FC.toInt()
+                val rect = RectF(MARGIN_X, top, PAGE_W - MARGIN_X, top + boxH)
+                c.drawRoundRect(rect, 8f, 8f, fillPaint)
+                boxPaint.color = LINE
+                c.drawRoundRect(rect, 8f, 8f, boxPaint)
+                fillPaint.color = ACCENT
+                c.drawRoundRect(RectF(MARGIN_X, top, MARGIN_X + 4f, top + boxH), 2f, 2f, fillPaint)
+                var lineY = top + 10f
+                layouts.forEach { layout ->
+                    drawLayout(layout, MARGIN_X + 14f, lineY)
+                    lineY += layout.height + 3f
+                }
+            }
+            y += boxH + 8f
         }
 
         private fun section(label: String, body: String) {

@@ -58,14 +58,14 @@ class ViewerActivity : ComponentActivity() {
             setBackgroundColor(0x99000000.toInt())
             setPadding(dp(6), dp(8), dp(14), dp(8))
         }
-        val close = Ui.text(this, "✕", 20f, Color.WHITE).apply {
-            setPadding(dp(14), dp(6), dp(14), dp(6))
+        val close = Ui.textButton(this, "닫기", Color.WHITE).apply {
+            contentDescription = "사진 보기 닫기"
             setOnClickListener { finish() }
         }
         top.addView(close)
         counter = Ui.text(this, "", 14f, 0xFFDDDDDD.toInt(), true)
         top.addView(counter, LinearLayout.LayoutParams(0, Ui.WRAP, 1f))
-        val hint = Ui.text(this, "두 손가락으로 확대", 12f, 0xFF9AA3AF.toInt())
+        val hint = Ui.text(this, "두 손가락으로 확대", 13f, 0xFFE5E7EB.toInt())
         top.addView(hint)
         root.addView(
             top,
@@ -85,14 +85,12 @@ class ViewerActivity : ComponentActivity() {
             gravity = Gravity.CENTER_VERTICAL
             setPadding(0, dp(6), 0, 0)
         }
-        prev = Ui.text(this, "‹  이전", 15f, Color.WHITE, true).apply {
-            setPadding(dp(12), dp(8), dp(16), dp(8))
+        prev = Ui.textButton(this, "이전 사진", Color.WHITE).apply {
             setOnClickListener { step(-1) }
         }
         nav.addView(prev)
         nav.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
-        next = Ui.text(this, "다음  ›", 15f, Color.WHITE, true).apply {
-            setPadding(dp(16), dp(8), dp(12), dp(8))
+        next = Ui.textButton(this, "다음 사진", Color.WHITE).apply {
             setOnClickListener { step(1) }
         }
         nav.addView(next)
@@ -118,8 +116,10 @@ class ViewerActivity : ComponentActivity() {
         val photo = photos[index]
         counter.text = "${index + 1} / ${photos.size}"
         caption.text = photo.caption.ifBlank { "사진 ${index + 1}" }
-        prev.alpha = if (index > 0) 1f else 0.35f
-        next.alpha = if (index < photos.size - 1) 1f else 0.35f
+        prev.alpha = if (index > 0) 1f else 0.45f
+        next.alpha = if (index < photos.size - 1) 1f else 0.45f
+        prev.isEnabled = index > 0
+        next.isEnabled = index < photos.size - 1
 
         // 도면은 확대해 읽어야 하므로 긴 변 3600px 로 읽는다
         val bmp = ImageStore.loadBitmap(this, photo.isAsset, photo.path, 3600)

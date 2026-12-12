@@ -40,7 +40,7 @@ object BackupManager {
         val photos = entries.associate { it.id to db.photos(it.id) }
         val tables = entries.associate { it.id to db.tables(it.id) }
         val attachments = entries.associate { it.id to db.attachments(it.id) }
-        val json = BackupFormat.toJson(entries, photos, stamp(), tables, attachments)
+        val json = BackupFormat.toJson(entries, photos, stamp(), tables, attachments, db.contacts())
 
         val zip = ZipOutputStream(out)
         zip.putNextEntry(ZipEntry(JSON_NAME))
@@ -108,6 +108,17 @@ object BackupManager {
             val existingPages = HashSet<Int>()
             db.list("", Categories.ALL).filter { it.isBuiltin }.forEach { existingPages += it.page }
 
+            // 담당자는 같은 명함이 이미 있으면 재사용하고, 없으면 새로 넣는다.
+            val contactIds = HashMap<Long, Long>()
+            val existingContacts = db.contacts().toMutableList()
+            for (backupContact in parsed.contacts) {
+                val existing = existingContacts.firstOrNull { it.isSamePerson(backupContact.contact) }
+                val id = existing?.id ?: db.insertContact(backupContact.contact).also { newId ->
+                    if (newId > 0) existingContacts += backupContact.contact.copy(id = newId)
+                }
+                if (id > 0) contactIds[backupContact.key] = id
+            }
+
             var added = 0
             var skipped = 0
             var photos = 0
@@ -119,7 +130,7 @@ object BackupManager {
                     skipped++
                     continue
                 }
-                val newId = db.insert(e)
+                val newId = db.insert(e.copy(contactId = contactIds[item.contactKey] ?: 0L))
                 if (newId <= 0) {
                     skipped++
                     continue

@@ -3,6 +3,8 @@ package com.ju78young.tdworklog
 import android.app.AlertDialog
 import android.content.Intent
 import android.graphics.Color
+import android.net.Uri
+import android.widget.Toast
 import android.os.Bundle
 import android.view.Gravity
 import android.view.View
@@ -14,6 +16,7 @@ import android.widget.TextView
 import androidx.activity.ComponentActivity
 import androidx.activity.result.contract.ActivityResultContracts
 import com.ju78young.tdworklog.data.Categories
+import com.ju78young.tdworklog.data.ContactPerson
 import com.ju78young.tdworklog.data.LogAttachment
 import com.ju78young.tdworklog.data.LogDb
 import com.ju78young.tdworklog.data.LogEntry
@@ -58,28 +61,25 @@ class DetailActivity : ComponentActivity() {
         val bar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(8), dp(10), dp(10), dp(6))
+            setPadding(dp(8), dp(8), dp(8), dp(4))
         }
-        val back = Ui.text(this, "‹", 30f, Ui.TEXT).apply {
-            setPadding(dp(10), 0, dp(14), dp(4))
+        val back = Ui.textButton(this, "뒤로", Ui.SUB).apply {
+            contentDescription = "뒤로 가기"
             setOnClickListener { finish() }
         }
         bar.addView(back)
         bar.addView(Ui.text(this, "업무일지", 16f, Ui.SUB, true), LinearLayout.LayoutParams(0, Ui.WRAP, 1f))
-        val pdf = Ui.text(this, "PDF", 15f, Ui.ACCENT, true).apply {
-            setPadding(dp(12), dp(8), dp(8), dp(8))
+        val pdf = Ui.textButton(this, "PDF", Ui.ACCENT).apply {
             setOnClickListener { PdfExportFlow.single(this@DetailActivity, entryId) }
         }
         bar.addView(pdf)
-        val edit = Ui.text(this, "수정", 15f, Ui.ACCENT, true).apply {
-            setPadding(dp(12), dp(8), dp(12), dp(8))
+        val edit = Ui.textButton(this, "수정", Ui.ACCENT).apply {
             setOnClickListener {
                 editLauncher.launch(Intent(this@DetailActivity, EditActivity::class.java).putExtra(EditActivity.EXTRA_ID, entryId))
             }
         }
         bar.addView(edit)
-        val del = Ui.text(this, "삭제", 15f, Ui.RED, true).apply {
-            setPadding(dp(10), dp(8), dp(6), dp(8))
+        val del = Ui.textButton(this, "삭제", Ui.RED).apply {
             setOnClickListener { confirmDelete() }
         }
         bar.addView(del)
@@ -131,6 +131,13 @@ class DetailActivity : ComponentActivity() {
         }
         content.addView(title, LinearLayout.LayoutParams(Ui.MATCH, Ui.WRAP).apply { topMargin = dp(10) })
 
+        db.contact(entry.contactId)?.let { contact ->
+            content.addView(
+                contactCard(contact),
+                LinearLayout.LayoutParams(Ui.MATCH, Ui.WRAP).apply { topMargin = dp(16) }
+            )
+        }
+
         addSection("현상 · 상황", entry.symptom)
         addSection("원인 · 배경", entry.cause)
         addSection("조치 · 내용", entry.action)
@@ -157,6 +164,79 @@ class DetailActivity : ComponentActivity() {
             }
         }
         content.addView(bottom, LinearLayout.LayoutParams(Ui.MATCH, Ui.WRAP).apply { topMargin = dp(26) })
+    }
+
+    private fun contactCard(contact: ContactPerson): View {
+        val card = Ui.card(this)
+        card.setPadding(dp(16), dp(16), dp(16), dp(12))
+        val head = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        head.addView(Ui.text(this, contact.name, 19f, Ui.TEXT, true), LinearLayout.LayoutParams(0, Ui.WRAP, 1f))
+        head.addView(Ui.pill(this, "담당자", Ui.ACCENT))
+        card.addView(head, LinearLayout.LayoutParams(Ui.MATCH, Ui.WRAP))
+        if (contact.affiliationLabel().isNotBlank()) {
+            card.addView(
+                Ui.text(this, contact.affiliationLabel(), 14f, Ui.SUB, true),
+                LinearLayout.LayoutParams(Ui.MATCH, Ui.WRAP).apply { topMargin = dp(8) }
+            )
+        }
+        if (contact.phone.isNotBlank()) {
+            card.addView(contactLine("전화", contact.phone), LinearLayout.LayoutParams(Ui.MATCH, Ui.WRAP).apply { topMargin = dp(12) })
+        }
+        if (contact.email.isNotBlank()) {
+            card.addView(contactLine("이메일", contact.email), LinearLayout.LayoutParams(Ui.MATCH, Ui.WRAP).apply { topMargin = dp(8) })
+        }
+        if (contact.memo.isNotBlank()) {
+            card.addView(
+                Ui.text(this, contact.memo, 14f, Ui.SUB).apply {
+                    setLineSpacing(dp(4).toFloat(), 1f)
+                    setTextIsSelectable(true)
+                },
+                LinearLayout.LayoutParams(Ui.MATCH, Ui.WRAP).apply { topMargin = dp(12) }
+            )
+        }
+        if (contact.phone.isNotBlank() || contact.email.isNotBlank()) {
+            val actions = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+            if (contact.phone.isNotBlank()) {
+                actions.addView(Ui.button(this, "전화 걸기", Ui.alpha(Ui.ACCENT, 0.10f), Ui.ACCENT).apply {
+                    setOnClickListener { dial(contact.phone) }
+                }, LinearLayout.LayoutParams(0, Ui.WRAP, 1f).apply { rightMargin = dp(4) })
+            }
+            if (contact.email.isNotBlank()) {
+                actions.addView(Ui.button(this, "메일 보내기", Ui.alpha(Ui.ACCENT, 0.10f), Ui.ACCENT).apply {
+                    setOnClickListener { mail(contact.email) }
+                }, LinearLayout.LayoutParams(0, Ui.WRAP, 1f).apply { leftMargin = dp(4) })
+            }
+            card.addView(actions, LinearLayout.LayoutParams(Ui.MATCH, Ui.WRAP).apply { topMargin = dp(12) })
+        }
+        return card
+    }
+
+    private fun contactLine(label: String, value: String): View {
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        row.addView(Ui.text(this, label, 13f, Ui.SUB, true), LinearLayout.LayoutParams(dp(56), Ui.WRAP))
+        row.addView(
+            Ui.text(this, value, 15f, Ui.TEXT).apply { setTextIsSelectable(true) },
+            LinearLayout.LayoutParams(0, Ui.WRAP, 1f)
+        )
+        return row
+    }
+
+    private fun dial(phone: String) {
+        runCatching {
+            startActivity(Intent(Intent.ACTION_DIAL, Uri.parse("tel:${Uri.encode(phone)}")))
+        }.onFailure { Toast.makeText(this, "전화 앱을 열 수 없습니다", Toast.LENGTH_SHORT).show() }
+    }
+
+    private fun mail(email: String) {
+        runCatching {
+            startActivity(Intent(Intent.ACTION_SENDTO, Uri.parse("mailto:${Uri.encode(email)}")))
+        }.onFailure { Toast.makeText(this, "메일 앱을 열 수 없습니다", Toast.LENGTH_SHORT).show() }
     }
 
     private fun addSection(label: String, body: String) {
@@ -303,7 +383,7 @@ class DetailActivity : ComponentActivity() {
 
     private fun attachmentRow(a: LogAttachment): View {
         val card = Ui.card(this)
-        card.setPadding(dp(12), dp(10), dp(10), dp(10))
+        card.setPadding(dp(16), dp(12), dp(8), dp(12))
 
         val row = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -326,14 +406,12 @@ class DetailActivity : ComponentActivity() {
         )
         row.addView(info, LinearLayout.LayoutParams(0, Ui.WRAP, 1f))
 
-        val share = Ui.text(this, "공유", 13f, Ui.ACCENT, true).apply {
-            setPadding(dp(8), dp(8), dp(6), dp(8))
+        val share = Ui.textButton(this, "공유", Ui.ACCENT, 14f).apply {
             setOnClickListener { shareAttachment(a) }
         }
         row.addView(share, LinearLayout.LayoutParams(Ui.WRAP, Ui.WRAP))
 
-        val del = Ui.text(this, "삭제", 13f, Ui.RED, true).apply {
-            setPadding(dp(6), dp(8), dp(4), dp(8))
+        val del = Ui.textButton(this, "삭제", Ui.RED, 14f).apply {
             setOnClickListener { confirmDeleteAttachment(a) }
         }
         row.addView(del, LinearLayout.LayoutParams(Ui.WRAP, Ui.WRAP))

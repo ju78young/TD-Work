@@ -5,6 +5,7 @@ import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.util.TypedValue
+import android.view.Gravity
 import android.view.View
 import android.widget.LinearLayout
 import android.widget.TextView
@@ -14,11 +15,13 @@ object Ui {
 
     val BG = 0xFFF1F3F6.toInt()
     val CARD = 0xFFFFFFFF.toInt()
-    val LINE = 0xFFE2E6EC.toInt()
+    val LINE = 0xFFCBD5E1.toInt()
     val TEXT = 0xFF14181F.toInt()
-    val SUB = 0xFF5F6B7A.toInt()
+    val SUB = 0xFF4B5563.toInt()
     val ACCENT = 0xFF2B5CE6.toInt()
-    val RED = 0xFFD93B3B.toInt()
+    val RED = 0xFFB91C1C.toInt()
+    val HINT = 0xFF64748B.toInt()
+    const val TOUCH_DP = 48
 
     const val MATCH = LinearLayout.LayoutParams.MATCH_PARENT
     const val WRAP = LinearLayout.LayoutParams.WRAP_CONTENT
@@ -55,15 +58,15 @@ object Ui {
     }
 
     fun label(ctx: Context, value: String): TextView =
-        text(ctx, value, 12f, SUB, true).apply {
-            letterSpacing = 0.06f
-            setPadding(0, dp(ctx, 2), 0, dp(ctx, 5))
+        text(ctx, value, 13f, SUB, true).apply {
+            letterSpacing = 0.04f
+            setPadding(0, dp(ctx, 4), 0, dp(ctx, 8))
         }
 
     fun pill(ctx: Context, value: String, color: Int): TextView =
         text(ctx, value, 12f, color, true).apply {
-            background = round(alpha(color, 0.12f), dpf(ctx, 20))
-            setPadding(dp(ctx, 9), dp(ctx, 4), dp(ctx, 9), dp(ctx, 4))
+            background = round(alpha(color, 0.10f), dpf(ctx, 20))
+            setPadding(dp(ctx, 12), dp(ctx, 8), dp(ctx, 12), dp(ctx, 8))
         }
 
     fun card(ctx: Context, bgColor: Int = CARD): LinearLayout =
@@ -75,9 +78,22 @@ object Ui {
         }
 
     fun button(ctx: Context, value: String, bg: Int, fg: Int): TextView =
-        text(ctx, value, 14f, fg, true).apply {
-            background = round(bg, dpf(ctx, 10))
-            setPadding(dp(ctx, 14), dp(ctx, 10), dp(ctx, 14), dp(ctx, 10))
+        text(ctx, value, 15f, fg, true).apply {
+            background = round(bg, dpf(ctx, 12))
+            gravity = Gravity.CENTER
+            minHeight = dp(ctx, TOUCH_DP)
+            setPadding(dp(ctx, 16), dp(ctx, 12), dp(ctx, 16), dp(ctx, 12))
+            contentDescription = value
+        }
+
+    /** 상단 막대처럼 글자만 있는 버튼도 48dp 터치 영역을 확보한다. */
+    fun textButton(ctx: Context, value: String, color: Int = TEXT, sizeSp: Float = 15f): TextView =
+        text(ctx, value, sizeSp, color, true).apply {
+            gravity = Gravity.CENTER
+            minWidth = dp(ctx, TOUCH_DP)
+            minHeight = dp(ctx, TOUCH_DP)
+            setPadding(dp(ctx, 12), dp(ctx, 12), dp(ctx, 12), dp(ctx, 12))
+            contentDescription = value
         }
 
     fun hline(ctx: Context): View = View(ctx).apply {

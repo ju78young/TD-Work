@@ -16,17 +16,24 @@ data class BackupAttachment(
     val path: String
 )
 
+data class BackupContact(
+    val key: Long,
+    val contact: ContactPerson
+)
+
 data class BackupEntry(
     val entry: LogEntry,
     val photos: List<BackupPhoto>,
     val tables: List<LogTable> = emptyList(),
-    val attachments: List<BackupAttachment> = emptyList()
+    val attachments: List<BackupAttachment> = emptyList(),
+    val contactKey: Long = 0L
 )
 
 data class BackupFile(
     val version: Int,
     val exportedAt: String,
-    val entries: List<BackupEntry>
+    val entries: List<BackupEntry>,
+    val contacts: List<BackupContact> = emptyList()
 )
 
 /**
@@ -40,19 +47,35 @@ data class BackupFile(
 object BackupFormat {
 
     const val APP_TAG = "TD 업무일지"
-    const val VERSION = 2
+    const val VERSION = 3
 
     fun toJson(
         entries: List<LogEntry>,
         photos: Map<Long, List<LogPhoto>>,
         exportedAt: String,
         tables: Map<Long, List<LogTable>> = emptyMap(),
-        attachments: Map<Long, List<LogAttachment>> = emptyMap()
+        attachments: Map<Long, List<LogAttachment>> = emptyMap(),
+        contacts: List<ContactPerson> = emptyList()
     ): String {
         val root = JSONObject()
         root.put("app", APP_TAG)
         root.put("version", VERSION)
         root.put("exportedAt", exportedAt)
+
+        val contactArr = JSONArray()
+        for (contact in contacts) {
+            val co = JSONObject()
+            co.put("key", contact.id)
+            co.put("name", contact.name)
+            co.put("organization", contact.organization)
+            co.put("title", contact.title)
+            co.put("phone", contact.phone)
+            co.put("email", contact.email)
+            co.put("memo", contact.memo)
+            co.put("updatedAt", contact.updatedAt)
+            contactArr.put(co)
+        }
+        root.put("contacts", contactArr)
 
         val arr = JSONArray()
         for (e in entries) {
@@ -69,6 +92,7 @@ object BackupFormat {
             o.put("isBuiltin", e.isBuiltin)
             o.put("sortOrder", e.sortOrder)
             o.put("updatedAt", e.updatedAt)
+            o.put("contactKey", e.contactId)
 
             val pa = JSONArray()
             for (p in photos[e.id].orEmpty()) {
@@ -144,9 +168,32 @@ object BackupFormat {
                     file.isNotEmpty() -> list += BackupPhoto(false, file, po.optString("caption"))
                 }
             }
-            entries += BackupEntry(entry, list, parseTables(o), parseAttachments(o))
+            entries += BackupEntry(entry, list, parseTables(o), parseAttachments(o), o.optLong("contactKey", 0L))
         }
-        return BackupFile(root.optInt("version", VERSION), root.optString("exportedAt"), entries)
+        return BackupFile(root.optInt("version", VERSION), root.optString("exportedAt"), entries, parseContacts(root))
+    }
+
+    private fun parseContacts(root: JSONObject): List<BackupContact> {
+        val out = ArrayList<BackupContact>()
+        val ca = root.optJSONArray("contacts") ?: return out
+        for (i in 0 until ca.length()) {
+            val co = ca.optJSONObject(i) ?: continue
+            val name = co.optString("name").trim()
+            if (name.isBlank()) continue
+            out += BackupContact(
+                key = co.optLong("key", (i + 1).toLong()),
+                contact = ContactPerson(
+                    name = name,
+                    organization = co.optString("organization"),
+                    title = co.optString("title"),
+                    phone = co.optString("phone"),
+                    email = co.optString("email"),
+                    memo = co.optString("memo"),
+                    updatedAt = co.optLong("updatedAt", 0L)
+                )
+            )
+        }
+        return out
     }
 
     private fun parseAttachments(o: JSONObject): List<BackupAttachment> {

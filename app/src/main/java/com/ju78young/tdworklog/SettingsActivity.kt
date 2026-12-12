@@ -89,10 +89,10 @@ class SettingsActivity : ComponentActivity() {
         val bar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(8), dp(10), dp(14), dp(6))
+            setPadding(dp(8), dp(8), dp(16), dp(4))
         }
-        bar.addView(Ui.text(this, "‹", 30f, Ui.TEXT).apply {
-            setPadding(dp(10), 0, dp(14), dp(4))
+        bar.addView(Ui.textButton(this, "뒤로", Ui.SUB).apply {
+            contentDescription = "뒤로 가기"
             setOnClickListener { finish() }
         })
         bar.addView(Ui.text(this, "설정 · 백업 · PDF · 업데이트", 16f, Ui.TEXT, true), LinearLayout.LayoutParams(0, Ui.WRAP, 1f))
@@ -121,7 +121,7 @@ class SettingsActivity : ComponentActivity() {
             "표지·목차를 앞에 두고 일지를 차례로 묶어 한 권 PDF 로 만듭니다. 표와 사진(아래 설명)도 함께 들어갑니다."
         ) { PdfExportFlow.book(this) }, LinearLayout.LayoutParams(Ui.MATCH, Ui.WRAP))
         body.addView(
-            Ui.text(this, "일지 한 건만 필요하면 그 일지를 열고 위쪽 「PDF」를 누르면 됩니다.", 12f, Ui.SUB),
+            Ui.text(this, "일지 한 건만 필요하면 그 일지를 열고 위쪽 「PDF」를 누르면 됩니다.", 13f, Ui.SUB),
             LinearLayout.LayoutParams(Ui.MATCH, Ui.WRAP).apply { topMargin = dp(6) }
         )
 
@@ -154,9 +154,11 @@ class SettingsActivity : ComponentActivity() {
                 4 -> "4장 (2×2)"
                 else -> "6장 (2×3)"
             }
-            val chip = Ui.text(this, label, 12f, Ui.SUB, true).apply {
+            val chip = Ui.text(this, label, 14f, Ui.SUB, true).apply {
                 gravity = Gravity.CENTER
-                setPadding(dp(4), dp(8), dp(4), dp(8))
+                minHeight = dp(Ui.TOUCH_DP)
+                setPadding(dp(8), dp(12), dp(8), dp(12))
+                contentDescription = "한 페이지에 $label"
                 setOnClickListener {
                     AppPrefs.setPdfPhotosPerPage(this@SettingsActivity, n)
                     paintPerPage()
@@ -164,7 +166,7 @@ class SettingsActivity : ComponentActivity() {
                 }
             }
             perPageChips[n] = chip
-            perPageRow.addView(chip, LinearLayout.LayoutParams(0, Ui.WRAP, 1f).apply { rightMargin = if (n == PdfPhotoGrid.COUNTS.last()) 0 else dp(6) })
+            perPageRow.addView(chip, LinearLayout.LayoutParams(0, Ui.WRAP, 1f).apply { rightMargin = if (n == PdfPhotoGrid.COUNTS.last()) 0 else dp(8) })
         }
         perPageCard.addView(perPageRow, LinearLayout.LayoutParams(Ui.MATCH, Ui.WRAP).apply { topMargin = dp(10) })
         paintPerPage()
@@ -176,7 +178,7 @@ class SettingsActivity : ComponentActivity() {
         driveCard.setPadding(dp(16), dp(14), dp(16), dp(14))
         googleStatus = Ui.text(this, "", 14f, Ui.TEXT).apply { setLineSpacing(dp(3).toFloat(), 1f) }
         driveCard.addView(googleStatus, LinearLayout.LayoutParams(Ui.MATCH, Ui.WRAP))
-        driveBusy = Ui.text(this, "", 12f, Ui.SUB)
+        driveBusy = Ui.text(this, "", 13f, Ui.SUB)
         driveCard.addView(driveBusy, LinearLayout.LayoutParams(Ui.MATCH, Ui.WRAP).apply { topMargin = dp(3) })
 
         googleButtons = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
@@ -189,11 +191,12 @@ class SettingsActivity : ComponentActivity() {
         clientIdEt = EditText(this).apply {
             setText(clientId)
             hint = "OAuth 클라이언트 ID 붙여넣기"
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
             setTextColor(Ui.SUB)
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD
-            background = Ui.round(0xFFF7F8FA.toInt(), dpf(8), Ui.LINE, dp(1))
-            setPadding(dp(9), dp(8), dp(9), dp(8))
+            background = Ui.round(0xFFF7F8FA.toInt(), dpf(12), Ui.LINE, dp(1))
+            minHeight = dp(56)
+            setPadding(dp(16), dp(12), dp(16), dp(12))
             setSingleLine(true)
         }
         driveCard.addView(clientIdEt, LinearLayout.LayoutParams(Ui.MATCH, Ui.WRAP).apply { topMargin = dp(4) })
@@ -211,12 +214,13 @@ class SettingsActivity : ComponentActivity() {
         clientSecretEt = EditText(this).apply {
             setText("")
             hint = "필요할 때만 입력"
-            setHintTextColor(0xFF9AA3AF.toInt())
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+            setHintTextColor(Ui.HINT)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
             setTextColor(Ui.SUB)
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
-            background = Ui.round(0xFFF7F8FA.toInt(), dpf(8), Ui.LINE, dp(1))
-            setPadding(dp(9), dp(8), dp(9), dp(8))
+            background = Ui.round(0xFFF7F8FA.toInt(), dpf(12), Ui.LINE, dp(1))
+            minHeight = dp(56)
+            setPadding(dp(16), dp(12), dp(16), dp(12))
             setSingleLine(true)
         }
         driveCard.addView(clientSecretEt, LinearLayout.LayoutParams(Ui.MATCH, Ui.WRAP).apply { topMargin = dp(4) })
@@ -243,7 +247,7 @@ class SettingsActivity : ComponentActivity() {
         body.addView(Ui.label(this, "기기 안 zip 백업"), LinearLayout.LayoutParams(Ui.MATCH, Ui.WRAP).apply { topMargin = dp(20) })
         body.addView(actionCard(
             "백업 내보내기 (ZIP)",
-            "일지 전체·사진·표·첨부 파일을 zip 한 파일로 저장합니다. 이전 판의 사진만 있는 백업도 그대로 읽습니다."
+            "일지 전체·담당자 명함·사진·표·첨부 파일을 zip 한 파일로 저장합니다. 이전 판의 백업도 그대로 읽습니다."
         ) { createDoc.launch(BackupManager.suggestedFileName()) }, LinearLayout.LayoutParams(Ui.MATCH, Ui.WRAP))
         body.addView(actionCard(
             "백업 가져오기 (ZIP)",
@@ -268,7 +272,7 @@ class SettingsActivity : ComponentActivity() {
         upCard.addView(rowButton("업데이트 확인") { checkUpdate() },
             LinearLayout.LayoutParams(Ui.MATCH, Ui.WRAP).apply { topMargin = dp(10) })
 
-        updateState = Ui.text(this, "", 12f, Ui.SUB)
+        updateState = Ui.text(this, "", 13f, Ui.SUB)
         upCard.addView(updateState, LinearLayout.LayoutParams(Ui.MATCH, Ui.WRAP).apply { topMargin = dp(6) })
         body.addView(upCard, LinearLayout.LayoutParams(Ui.MATCH, Ui.WRAP))
 
@@ -285,7 +289,7 @@ class SettingsActivity : ComponentActivity() {
             LinearLayout.LayoutParams(Ui.MATCH, Ui.WRAP).apply { topMargin = dp(2) }
         )
 
-        body.addView(Ui.text(this, "TD 업무일지 v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})", 12f, Ui.SUB),
+        body.addView(Ui.text(this, "TD 업무일지 v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})", 13f, Ui.SUB),
             LinearLayout.LayoutParams(Ui.MATCH, Ui.WRAP).apply { topMargin = dp(22) })
 
         return root
@@ -302,7 +306,7 @@ class SettingsActivity : ComponentActivity() {
             gravity = Gravity.CENTER_VERTICAL
         }
         head.addView(Ui.text(this, title, 16f, Ui.TEXT, true), LinearLayout.LayoutParams(0, Ui.WRAP, 1f))
-        head.addView(Ui.text(this, "›", 20f, Ui.SUB))
+        head.addView(Ui.text(this, "열기", 14f, Ui.ACCENT, true))
         card.addView(head, LinearLayout.LayoutParams(Ui.MATCH, Ui.WRAP))
         card.addView(Ui.text(this, desc, 13f, Ui.SUB).apply { setLineSpacing(dp(3).toFloat(), 1f) },
             LinearLayout.LayoutParams(Ui.MATCH, Ui.WRAP).apply { topMargin = dp(5) })
@@ -310,17 +314,17 @@ class SettingsActivity : ComponentActivity() {
     }
 
     private fun miniButton(label: String, onClick: () -> Unit): TextView =
-        Ui.text(this, label, 13f, Ui.SUB, true).apply {
-            background = Ui.round(0xFFF2F4F7.toInt(), dpf(9), Ui.LINE, dp(1))
-            setPadding(dp(12), dp(8), dp(12), dp(8))
+        Ui.text(this, label, 14f, Ui.SUB, true).apply {
+            background = Ui.round(0xFFF2F4F7.toInt(), dpf(12), Ui.LINE, dp(1))
+            gravity = Gravity.CENTER
+            minHeight = dp(Ui.TOUCH_DP)
+            setPadding(dp(16), dp(12), dp(16), dp(12))
+            contentDescription = label
             setOnClickListener { onClick() }
         }
 
     private fun rowButton(label: String, onClick: () -> Unit): TextView =
-        Ui.text(this, label, 14f, Ui.ACCENT, true).apply {
-            background = Ui.round(Ui.alpha(Ui.ACCENT, 0.10f), dpf(9))
-            gravity = Gravity.CENTER
-            setPadding(dp(12), dp(11), dp(12), dp(11))
+        Ui.button(this, label, Ui.alpha(Ui.ACCENT, 0.10f), Ui.ACCENT).apply {
             setOnClickListener { onClick() }
         }
 
@@ -521,7 +525,7 @@ class SettingsActivity : ComponentActivity() {
         val bytes = dir.listFiles()?.sumOf { it.length() } ?: 0L
         val mb = bytes / 1024.0 / 1024.0
         info.text = "내 일지 ${mine}건" + (if (builtin > 0) " · 기본 자료 ${builtin}쪽" else "") +
-            " · 사진 ${photos}장\n" +
+            " · 담당자 ${db.contacts().size}명 · 사진 ${photos}장\n" +
             "사진 용량 ${String.format("%.1f", mb)}MB · 앱 버전 ${BuildConfig.VERSION_NAME}"
     }
 

@@ -29,6 +29,8 @@ class LogDb private constructor(context: Context) :
         db.execSQL(SQL_CREATE_INDEX)
         db.execSQL(SQL_CREATE_TABLES_INDEX)
         db.execSQL(SQL_CREATE_ATTACHMENTS_INDEX)
+        db.execSQL(SQL_CREATE_CONTACTS)
+        db.execSQL(SQL_CREATE_CONTACTS_INDEX)
         // 처음 실행은 빈 업무일지로 시작한다(앱에 담아 두는 자료 없음)
         Log.i(TAG, "최초 실행 — 빈 업무일지로 시작")
     }
@@ -40,11 +42,28 @@ class LogDb private constructor(context: Context) :
             db.execSQL(SQL_CREATE_ATTACHMENTS.replace("CREATE TABLE", "CREATE TABLE IF NOT EXISTS"))
             db.execSQL(SQL_CREATE_ATTACHMENTS_INDEX.replace("CREATE INDEX", "CREATE INDEX IF NOT EXISTS"))
         }
+        // v3 에서 담당자 명함(contacts)과 일지-담당자 연결(contact_id)이 늘었다.
+        // 기존 일지는 contact_id=0(담당자 없음)으로 그대로 남는다.
+        if (oldVersion < 3) {
+            db.execSQL(SQL_CREATE_CONTACTS.replace("CREATE TABLE", "CREATE TABLE IF NOT EXISTS"))
+            db.execSQL(SQL_CREATE_CONTACTS_INDEX.replace("CREATE INDEX", "CREATE INDEX IF NOT EXISTS"))
+            if (!hasColumn(db, "entries", "contact_id")) {
+                db.execSQL("ALTER TABLE entries ADD COLUMN contact_id INTEGER NOT NULL DEFAULT 0")
+            }
+        }
         Log.i(TAG, "onUpgrade $oldVersion -> $newVersion")
     }
 
     override fun onDowngrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
         Log.w(TAG, "onDowngrade $oldVersion -> $newVersion (무시)")
+    }
+
+    private fun hasColumn(db: SQLiteDatabase, table: String, column: String): Boolean {
+        db.rawQuery("PRAGMA table_info($table)", null).use { c ->
+            val nameIndex = c.getColumnIndex("name")
+            while (c.moveToNext()) if (c.getString(nameIndex) == column) return true
+        }
+        return false
     }
 
     // ------------------------------------------------------------------ 조회
@@ -67,6 +86,26 @@ class LogDb private constructor(context: Context) :
             return if (c.moveToFirst()) readEntry(c) else null
         }
     }
+
+    fun contacts(): List<ContactPerson> {
+        val out = ArrayList<ContactPerson>()
+        readableDatabase.rawQuery(
+            "SELECT id, name, organization, title, phone, email, memo, updated_at " +
+                "FROM contacts ORDER BY name COLLATE NOCASE, organization COLLATE NOCASE, id",
+            null
+        ).use { c -> while (c.moveToNext()) out += readContact(c) }
+        return out
+    }
+
+    fun contact(id: Long): ContactPerson? {
+        if (id <= 0L) return null
+        readableDatabase.rawQuery(
+            "SELECT id, name, organization, title, phone, email, memo, updated_at FROM contacts WHERE id = ?",
+            arrayOf(id.toString())
+        ).use { c -> return if (c.moveToFirst()) readContact(c) else null }
+    }
+
+    fun contactForEntry(entryId: Long): ContactPerson? = get(entryId)?.let { contact(it.contactId) }
 
     fun photos(entryId: Long): List<LogPhoto> {
         val out = ArrayList<LogPhoto>()
@@ -174,6 +213,7 @@ class LogDb private constructor(context: Context) :
             put("sort_order", entry.sortOrder)
             put("created_at", now)
             put("updated_at", if (entry.updatedAt > 0) entry.updatedAt else now)
+            put("contact_id", entry.contactId)
         }
         return writableDatabase.insert("entries", null, values)
     }
@@ -192,8 +232,44 @@ class LogDb private constructor(context: Context) :
             put("is_builtin", if (entry.isBuiltin) 1 else 0)
             put("sort_order", entry.sortOrder)
             put("updated_at", System.currentTimeMillis())
+            put("contact_id", entry.contactId)
         }
         return writableDatabase.update("entries", values, "id = ?", arrayOf(entry.id.toString())) > 0
+    }
+
+    fun insertContact(contact: ContactPerson): Long {
+        val now = System.currentTimeMillis()
+        val values = ContentValues().apply {
+            put("name", contact.name.trim())
+            put("organization", contact.organization.trim())
+            put("title", contact.title.trim())
+            put("phone", contact.phone.trim())
+            put("email", contact.email.trim())
+            put("memo", contact.memo.trim())
+            put("created_at", now)
+            put("updated_at", if (contact.updatedAt > 0) contact.updatedAt else now)
+        }
+        return writableDatabase.insert("contacts", null, values)
+    }
+
+    fun updateContact(contact: ContactPerson): Boolean {
+        val values = ContentValues().apply {
+            put("name", contact.name.trim())
+            put("organization", contact.organization.trim())
+            put("title", contact.title.trim())
+            put("phone", contact.phone.trim())
+            put("email", contact.email.trim())
+            put("memo", contact.memo.trim())
+            put("updated_at", System.currentTimeMillis())
+        }
+        return writableDatabase.update("contacts", values, "id = ?", arrayOf(contact.id.toString())) > 0
+    }
+
+    /** 담당자를 지우면 연결된 일지는 담당자 없음으로 남긴다. */
+    fun deleteContact(id: Long) {
+        val clear = ContentValues().apply { put("contact_id", 0L) }
+        writableDatabase.update("entries", clear, "contact_id = ?", arrayOf(id.toString()))
+        writableDatabase.delete("contacts", "id = ?", arrayOf(id.toString()))
     }
 
     /** 일지와 사진·표·첨부 행, 사진·첨부 파일까지 함께 지운다. */
@@ -294,13 +370,25 @@ class LogDb private constructor(context: Context) :
         isBuiltin = c.getInt(c.getColumnIndexOrThrow("is_builtin")) == 1,
         sortOrder = c.getInt(c.getColumnIndexOrThrow("sort_order")),
         updatedAt = c.getLong(c.getColumnIndexOrThrow("updated_at")),
-        photoCount = c.getInt(c.getColumnIndexOrThrow("photo_count"))
+        photoCount = c.getInt(c.getColumnIndexOrThrow("photo_count")),
+        contactId = c.getLong(c.getColumnIndexOrThrow("contact_id"))
+    )
+
+    private fun readContact(c: Cursor): ContactPerson = ContactPerson(
+        id = c.getLong(0),
+        name = c.getString(1) ?: "",
+        organization = c.getString(2) ?: "",
+        title = c.getString(3) ?: "",
+        phone = c.getString(4) ?: "",
+        email = c.getString(5) ?: "",
+        memo = c.getString(6) ?: "",
+        updatedAt = c.getLong(7)
     )
 
     companion object {
         private const val TAG = "LogDb"
         private const val DB_NAME = "td_worklog.db"
-        private const val DB_VERSION = 2
+        private const val DB_VERSION = 3
 
         const val SQL_CREATE_ENTRIES = """CREATE TABLE entries(
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -316,7 +404,8 @@ class LogDb private constructor(context: Context) :
     is_builtin INTEGER NOT NULL DEFAULT 0,
     sort_order INTEGER NOT NULL DEFAULT 0,
     created_at INTEGER NOT NULL,
-    updated_at INTEGER NOT NULL
+    updated_at INTEGER NOT NULL,
+    contact_id INTEGER NOT NULL DEFAULT 0
 )"""
 
         const val SQL_CREATE_PHOTOS = """CREATE TABLE photos(
@@ -353,9 +442,23 @@ class LogDb private constructor(context: Context) :
 
         const val SQL_CREATE_ATTACHMENTS_INDEX = "CREATE INDEX idx_attachments_entry ON attachments(entry_id)"
 
+        const val SQL_CREATE_CONTACTS = """CREATE TABLE contacts(
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL,
+    organization TEXT NOT NULL DEFAULT '',
+    title TEXT NOT NULL DEFAULT '',
+    phone TEXT NOT NULL DEFAULT '',
+    email TEXT NOT NULL DEFAULT '',
+    memo TEXT NOT NULL DEFAULT '',
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL
+)"""
+
+        const val SQL_CREATE_CONTACTS_INDEX = "CREATE INDEX idx_contacts_name ON contacts(name)"
+
         const val BASE_SELECT = "SELECT e.id, e.title, e.category, e.log_date, e.symptom, e.cause, " +
             "e.action, e.memo, e.keywords, e.page_no, e.is_builtin, e.sort_order, e.updated_at, " +
-            "(SELECT COUNT(*) FROM photos p WHERE p.entry_id = e.id) AS photo_count FROM entries e"
+            "(SELECT COUNT(*) FROM photos p WHERE p.entry_id = e.id) AS photo_count, e.contact_id FROM entries e"
 
         @Volatile
         private var instance: LogDb? = null
