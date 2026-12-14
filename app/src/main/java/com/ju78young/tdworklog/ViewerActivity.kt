@@ -72,9 +72,8 @@ class ViewerActivity : ComponentActivity() {
             setBackgroundColor(0x99000000.toInt())
             setPadding(dp(6), dp(8), dp(14), dp(8))
         }
-        val close = Ui.textButton(this, "닫기", Color.WHITE).apply {
-            contentDescription = "사진 보기 닫기"
-            setOnClickListener { finish() }
+        val close = Ui.btn(this, "✕  닫기", 0x33FFFFFF, Color.WHITE, sizeSp = 15f, minHeightDp = 44, padH = 14) {
+            finish()
         }
         top.addView(close)
         counter = Ui.text(this, "", 14f, 0xFFDDDDDD.toInt(), true)
@@ -99,13 +98,13 @@ class ViewerActivity : ComponentActivity() {
             gravity = Gravity.CENTER_VERTICAL
             setPadding(0, dp(6), 0, 0)
         }
-        prev = Ui.textButton(this, "이전 사진", Color.WHITE).apply {
-            setOnClickListener { step(-1) }
+        prev = Ui.btn(this, "‹  이전 사진", 0x33FFFFFF, Color.WHITE, sizeSp = 15f, minHeightDp = 44, padH = 14) {
+            step(-1)
         }
         nav.addView(prev)
         nav.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
-        next = Ui.textButton(this, "다음 사진", Color.WHITE).apply {
-            setOnClickListener { step(1) }
+        next = Ui.btn(this, "다음 사진  ›", 0x33FFFFFF, Color.WHITE, sizeSp = 15f, minHeightDp = 44, padH = 14) {
+            step(1)
         }
         nav.addView(next)
         bottom.addView(nav, LinearLayout.LayoutParams(Ui.MATCH, Ui.WRAP))

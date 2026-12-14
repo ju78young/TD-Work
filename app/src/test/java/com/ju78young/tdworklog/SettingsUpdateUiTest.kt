@@ -69,25 +69,22 @@ class SettingsUpdateUiTest {
     }
 
     @Test
-    fun `전체 PDF 내보내기 항목이 있다`() {
+    fun `설정 화면에 전체 PDF 출력 버튼이 있다`() {
         val activity = Robolectric.buildActivity(SettingsActivity::class.java).setup().get()
         val all = texts(activity.window.decorView)
-        assertTrue(all.any { it.contains("전체 일지 PDF 내보내기") })
+        assertTrue("PDF 출력 버튼이 있어야 한다: $all", all.any { it == "전체 매뉴얼 PDF 출력" })
         assertTrue(all.any { it.contains("PDF") })
     }
 
     @Test
-    fun `일지가 없는데 전체 PDF 를 누르면 안내만 하고 끝난다`() {
+    fun `매뉴얼이 없는데 전체 PDF 를 누르면 안내만 하고 끝난다`() {
         val activity = Robolectric.buildActivity(SettingsActivity::class.java).setup().get()
-        val card = findText(activity.window.decorView, "전체 일지 PDF 내보내기")
-        assertNotNull(card)
-        // 제목 글자의 두 단계 위가 누를 수 있는 카드다
-        val clickable = (card!!.parent as? View)?.let { it.parent as? View }
-        assertNotNull(clickable)
-        clickable!!.performClick()
+        val button = findText(activity.window.decorView, "전체 매뉴얼 PDF 출력")
+        assertNotNull(button)
+        button!!.performClick()
         shadowOf(Looper.getMainLooper()).idle()
         val toast = ShadowToast.getTextOfLatestToast() ?: ""
-        assertTrue("안내 문구가 떠야 한다: $toast", toast.contains("내보낼 일지가 없습니다"))
+        assertTrue("안내 문구가 떠야 한다: $toast", toast.contains("내보낼 매뉴얼이 없습니다"))
     }
 
     @Test

@@ -210,7 +210,7 @@ class PdfExporter(
 
         private fun drawFrame(c: Canvas) {
             // 위: 앱 이름 · 지금 보고 있는 일지 제목
-            c.drawText("TD 업무일지", MARGIN_X, 30f, pFoot)
+            c.drawText("업무메뉴얼", MARGIN_X, 30f, pFoot)
             if (head.isNotBlank()) {
                 val label = TextUtils.ellipsize(head, pFoot, CONTENT_W * 0.62f, TextUtils.TruncateAt.END).toString()
                 c.drawText(label, PAGE_W - MARGIN_X - pFoot.measureText(label), 30f, pFoot)
@@ -338,12 +338,12 @@ class PdfExporter(
                 c.drawRect(0f, 0f, PAGE_W.toFloat(), 8f, fillPaint)
             }
             y = 170f
-            flow(pCover, "TD 업무일지", gapAfter = 10f)
+            flow(pCover, "업무메뉴얼", gapAfter = 10f)
             flow(pCoverSub, "현장에서 쌓은 업무 기록 모음", gapAfter = 34f)
 
             val dated = docs.mapNotNull { it.entry.date.takeIf { d -> d.length >= 10 } }.sorted()
             val range = if (dated.isEmpty()) "날짜 없음" else "${dated.first()} ~ ${dated.last()}"
-            flow(pSub, "일지 ${docs.size}건 · $range", gapAfter = 6f)
+            flow(pSub, "매뉴얼 ${docs.size}건 · $range", gapAfter = 6f)
             flow(
                 pMeta,
                 "만든 날 " + SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.KOREA).format(Date()),
@@ -352,8 +352,8 @@ class PdfExporter(
             rule(gapBefore = 2f, gapAfter = 16f)
             flow(
                 pMeta,
-                "이 PDF 는 TD 업무일지 앱에서 기기 안에서 바로 만들었습니다. " +
-                    "사진과 표는 일지에 적힌 순서대로 들어 있습니다."
+                "이 PDF 는 업무메뉴얼 앱에서 기기 안에서 바로 만들었습니다. " +
+                    "사진과 표는 매뉴얼에 적힌 순서대로 들어 있습니다."
             )
         }
 

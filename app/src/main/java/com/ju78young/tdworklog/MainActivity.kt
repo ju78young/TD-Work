@@ -29,7 +29,6 @@ import com.ju78young.tdworklog.data.LogEntry
 import com.ju78young.tdworklog.ui.Ui
 import com.ju78young.tdworklog.ui.dp
 import com.ju78young.tdworklog.ui.dpf
-import com.ju78young.tdworklog.pdf.PdfExportFlow
 import com.ju78young.tdworklog.settings.AppPrefs
 import com.ju78young.tdworklog.update.UpdateChecker
 import com.ju78young.tdworklog.update.UpdateInfo
@@ -101,38 +100,41 @@ class MainActivity : ComponentActivity() {
         val column = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         root.addView(column, FrameLayout.LayoutParams(Ui.MATCH, Ui.MATCH))
 
-        // 제목 줄
+        // 제목 줄 — 제목은 왼쪽, 오른쪽 끝에 「명함」「설정」큼직한 버튼
         val header = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(16), dp(10), dp(16), dp(2))
+        }
+        val headRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(16), dp(8), dp(8), dp(4))
         }
-        val titles = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        titles.addView(Ui.text(this, "TD 업무일지", 23f, Ui.TEXT, true))
+        headRow.addView(
+            Ui.text(this, "업무메뉴얼", 25f, Ui.TEXT, true),
+            LinearLayout.LayoutParams(0, Ui.WRAP, 1f)
+        )
+        headRow.addView(
+            Ui.tintBtn(this, "명함", Ui.ACCENT, sizeSp = 15f, minHeightDp = 46, minWidthDp = 64) {
+                startActivity(Intent(this@MainActivity, ContactsActivity::class.java))
+            },
+            LinearLayout.LayoutParams(Ui.WRAP, Ui.WRAP).apply { rightMargin = dp(8) }
+        )
+        headRow.addView(
+            Ui.outlineBtn(this, "설정", Ui.TEXT, sizeSp = 15f, minHeightDp = 46, minWidthDp = 64) {
+                startActivity(Intent(this@MainActivity, SettingsActivity::class.java))
+            },
+            LinearLayout.LayoutParams(Ui.WRAP, Ui.WRAP)
+        )
+        header.addView(headRow, LinearLayout.LayoutParams(Ui.MATCH, Ui.WRAP))
         subtitle = Ui.text(this, "", 13f, Ui.SUB)
-        titles.addView(subtitle, LinearLayout.LayoutParams(Ui.WRAP, Ui.WRAP).apply { topMargin = dp(3) })
-        header.addView(titles, LinearLayout.LayoutParams(0, Ui.WRAP, 1f))
-        val contacts = Ui.textButton(this, "담당자", Ui.ACCENT, 14f).apply {
-            contentDescription = "담당자 명함 열기"
-            setOnClickListener { startActivity(Intent(this@MainActivity, ContactsActivity::class.java)) }
-        }
-        header.addView(contacts)
-        val settings = Ui.textButton(this, "설정", Ui.SUB, 14f).apply {
-            setOnClickListener { startActivity(Intent(this@MainActivity, SettingsActivity::class.java)) }
-        }
-        header.addView(settings)
-        val pdf = Ui.textButton(this, "PDF", Ui.ACCENT, 14f).apply {
-            contentDescription = "전체 일지 PDF 내보내기"
-            setOnClickListener { PdfExportFlow.book(this@MainActivity) }
-        }
-        header.addView(pdf)
+        header.addView(subtitle, LinearLayout.LayoutParams(Ui.MATCH, Ui.WRAP).apply { topMargin = dp(6) })
         column.addView(header)
 
         // 검색창
         val searchWrap = LinearLayout(this).apply { setPadding(dp(16), dp(4), dp(16), dp(8)) }
         val search = EditText(this).apply {
-            hint = "제목·내용·표 값·담당자 검색"
-            contentDescription = "업무일지 검색"
+            hint = "제목·내용·표 값·명함 검색"
+            contentDescription = "업무메뉴얼 검색"
             setSingleLine(true)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
             setTextColor(Ui.TEXT)
@@ -207,11 +209,11 @@ class MainActivity : ComponentActivity() {
             }
         )
 
-        // 새 일지 버튼
-        val fab = Ui.text(this, "새 일지", 16f, Color.WHITE, true).apply {
+        // 새 매뉴얼 버튼
+        val fab = Ui.text(this, "＋ 새 매뉴얼", 17f, Color.WHITE, true).apply {
             gravity = Gravity.CENTER
             minHeight = dp(56)
-            contentDescription = "새 업무일지 작성"
+            contentDescription = "새 매뉴얼 작성"
             background = Ui.round(Ui.ACCENT, dpf(26))
             setPadding(dp(24), dp(16), dp(24), dp(16))
             elevation = dpf(6)
@@ -250,7 +252,7 @@ class MainActivity : ComponentActivity() {
 
         val rows = ArrayList<Row>()
         if (mine.isNotEmpty()) {
-            rows += Row.Header(if (searching) "내 업무일지 · 검색 ${mine.size}건" else "내 업무일지 ${mine.size}건")
+            rows += Row.Header(if (searching) "내 매뉴얼 · 검색 ${mine.size}건" else "내 매뉴얼 ${mine.size}건")
             mine.forEach { rows += Row.Item(it) }
         }
         if (builtin.isNotEmpty()) {
@@ -264,7 +266,7 @@ class MainActivity : ComponentActivity() {
         emptyView.text = if (searching) {
             "검색 결과가 없습니다.\n다른 낱말로 찾아보세요."
         } else {
-            "아직 내 일지가 없습니다.\n새 일지로 첫 기록을 남겨 보세요."
+            "아직 내 매뉴얼이 없습니다.\n＋ 새 매뉴얼로 첫 기록을 남겨 보세요."
         }
         emptyView.visibility = if (rows.isEmpty()) View.VISIBLE else View.GONE
 
@@ -272,8 +274,8 @@ class MainActivity : ComponentActivity() {
         subtitle.text = when {
             query.isNotBlank() -> "「$query」 검색 ${all.size}건"
             category != Categories.ALL -> "$category · ${all.size}건"
-            builtinCount > 0 -> "내 일지 ${myCount}건 · 기본 자료 ${builtinCount}쪽"
-            else -> "내 일지 ${myCount}건"
+            builtinCount > 0 -> "내 매뉴얼 ${myCount}건 · 기본 자료 ${builtinCount}쪽"
+            else -> "내 매뉴얼 ${myCount}건"
         }
     }
 

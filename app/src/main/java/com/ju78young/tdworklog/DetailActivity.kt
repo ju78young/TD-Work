@@ -57,32 +57,42 @@ class DetailActivity : ComponentActivity() {
         val column = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         root.addView(column, FrameLayout.LayoutParams(Ui.MATCH, Ui.MATCH))
 
-        // 위 막대
+        // 위 막대 — 「업무메뉴얼」로 돌아가기, 그 아래 큼직한 PDF 출력·수정·삭제
         val bar = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(16), dp(10), dp(16), dp(2))
+        }
+        val backRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(8), dp(8), dp(8), dp(4))
         }
-        val back = Ui.textButton(this, "뒤로", Ui.SUB).apply {
-            contentDescription = "뒤로 가기"
-            setOnClickListener { finish() }
-        }
-        bar.addView(back)
-        bar.addView(Ui.text(this, "업무일지", 16f, Ui.SUB, true), LinearLayout.LayoutParams(0, Ui.WRAP, 1f))
-        val pdf = Ui.textButton(this, "PDF", Ui.ACCENT).apply {
-            setOnClickListener { PdfExportFlow.single(this@DetailActivity, entryId) }
-        }
-        bar.addView(pdf)
-        val edit = Ui.textButton(this, "수정", Ui.ACCENT).apply {
-            setOnClickListener {
+        backRow.addView(
+            Ui.outlineBtn(this, "‹  업무메뉴얼", Ui.TEXT, sizeSp = 15f, minHeightDp = 46, padH = 14) {
+                finish()
+            },
+            LinearLayout.LayoutParams(Ui.WRAP, Ui.WRAP)
+        )
+        backRow.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
+        bar.addView(backRow, LinearLayout.LayoutParams(Ui.MATCH, Ui.WRAP))
+
+        val actions = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        actions.addView(
+            Ui.tintBtn(this, "PDF 출력", Ui.ACCENT, sizeSp = 15f, minHeightDp = 48) {
+                PdfExportFlow.single(this@DetailActivity, entryId)
+            },
+            LinearLayout.LayoutParams(0, Ui.WRAP, 1f).apply { rightMargin = dp(5) }
+        )
+        actions.addView(
+            Ui.tintBtn(this, "수정", Ui.ACCENT, sizeSp = 15f, minHeightDp = 48) {
                 editLauncher.launch(Intent(this@DetailActivity, EditActivity::class.java).putExtra(EditActivity.EXTRA_ID, entryId))
-            }
-        }
-        bar.addView(edit)
-        val del = Ui.textButton(this, "삭제", Ui.RED).apply {
-            setOnClickListener { confirmDelete() }
-        }
-        bar.addView(del)
+            },
+            LinearLayout.LayoutParams(0, Ui.WRAP, 1f).apply { leftMargin = dp(5); rightMargin = dp(5) }
+        )
+        actions.addView(
+            Ui.dangerBtn(this, "삭제", sizeSp = 15f, minHeightDp = 48) { confirmDelete() },
+            LinearLayout.LayoutParams(0, Ui.WRAP, 1f).apply { leftMargin = dp(5) }
+        )
+        bar.addView(actions, LinearLayout.LayoutParams(Ui.MATCH, Ui.WRAP).apply { topMargin = dp(8) })
         column.addView(bar)
 
         val scroll = ScrollView(this)
@@ -157,7 +167,7 @@ class DetailActivity : ComponentActivity() {
         }
 
         // 아래 수정 버튼
-        val bottom = Ui.button(this, "이 일지 수정하기", Ui.alpha(Ui.ACCENT, 0.10f), Ui.ACCENT).apply {
+        val bottom = Ui.button(this, "이 매뉴얼 수정하기", Ui.alpha(Ui.ACCENT, 0.10f), Ui.ACCENT).apply {
             gravity = Gravity.CENTER
             setOnClickListener {
                 editLauncher.launch(Intent(this@DetailActivity, EditActivity::class.java).putExtra(EditActivity.EXTRA_ID, entryId))
@@ -194,7 +204,7 @@ class DetailActivity : ComponentActivity() {
             head.addView(thumb, LinearLayout.LayoutParams(dp(76), dp(52)).apply { rightMargin = dp(12) })
         }
         head.addView(Ui.text(this, contact.name, 19f, Ui.TEXT, true), LinearLayout.LayoutParams(0, Ui.WRAP, 1f))
-        head.addView(Ui.pill(this, "담당자", Ui.ACCENT))
+        head.addView(Ui.pill(this, "명함", Ui.ACCENT))
         card.addView(head, LinearLayout.LayoutParams(Ui.MATCH, Ui.WRAP))
         if (contact.affiliationLabel().isNotBlank()) {
             card.addView(
@@ -426,15 +436,15 @@ class DetailActivity : ComponentActivity() {
         )
         row.addView(info, LinearLayout.LayoutParams(0, Ui.WRAP, 1f))
 
-        val share = Ui.textButton(this, "공유", Ui.ACCENT, 14f).apply {
-            setOnClickListener { shareAttachment(a) }
+        val share = Ui.tintBtn(this, "공유", Ui.ACCENT, sizeSp = 14f, minHeightDp = 44, padH = 14) {
+            shareAttachment(a)
         }
-        row.addView(share, LinearLayout.LayoutParams(Ui.WRAP, Ui.WRAP))
+        row.addView(share, LinearLayout.LayoutParams(Ui.WRAP, Ui.WRAP).apply { leftMargin = dp(6) })
 
-        val del = Ui.textButton(this, "삭제", Ui.RED, 14f).apply {
-            setOnClickListener { confirmDeleteAttachment(a) }
+        val del = Ui.dangerBtn(this, "삭제", sizeSp = 14f, minHeightDp = 44, padH = 14) {
+            confirmDeleteAttachment(a)
         }
-        row.addView(del, LinearLayout.LayoutParams(Ui.WRAP, Ui.WRAP))
+        row.addView(del, LinearLayout.LayoutParams(Ui.WRAP, Ui.WRAP).apply { leftMargin = dp(6) })
 
         card.addView(row, LinearLayout.LayoutParams(Ui.MATCH, Ui.WRAP))
         return card
@@ -476,7 +486,7 @@ class DetailActivity : ComponentActivity() {
     private fun confirmDelete() {
         val entry: LogEntry = db.get(entryId) ?: return
         AlertDialog.Builder(this, android.R.style.Theme_Material_Light_Dialog_Alert)
-            .setTitle("일지 삭제")
+            .setTitle("매뉴얼 삭제")
             .setMessage("「${entry.title}」을(를) 삭제할까요?\n붙인 사진과 첨부 파일도 함께 지워집니다.")
             .setPositiveButton("삭제") { _, _ ->
                 db.delete(entryId)

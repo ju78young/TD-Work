@@ -97,16 +97,18 @@ class ContactsActivity : ComponentActivity() {
             gravity = Gravity.CENTER_VERTICAL
             setPadding(dp(8), dp(8), dp(16), dp(8))
         }
-        bar.addView(Ui.textButton(this, "뒤로", Ui.SUB).apply {
-            contentDescription = "뒤로 가기"
-            setOnClickListener { finish() }
-        })
         bar.addView(
-            Ui.text(this, "담당자 명함", 20f, Ui.TEXT, true),
-            LinearLayout.LayoutParams(0, Ui.WRAP, 1f)
+            Ui.outlineBtn(this, "‹  업무메뉴얼", Ui.TEXT, sizeSp = 15f, minHeightDp = 46, padH = 14) {
+                finish()
+            },
+            LinearLayout.LayoutParams(Ui.WRAP, Ui.WRAP)
         )
-        bar.addView(Ui.button(this, "담당자 추가", Ui.ACCENT, android.graphics.Color.WHITE).apply {
-            setOnClickListener { editContact(null) }
+        bar.addView(
+            Ui.text(this, "명함", 20f, Ui.TEXT, true),
+            LinearLayout.LayoutParams(0, Ui.WRAP, 1f).apply { leftMargin = dp(12) }
+        )
+        bar.addView(Ui.primaryBtn(this, "＋ 명함 추가", sizeSp = 15f, minHeightDp = 48) {
+            editContact(null)
         })
         column.addView(bar)
 
@@ -118,7 +120,7 @@ class ContactsActivity : ComponentActivity() {
         body.addView(
             Ui.text(
                 this,
-                "장비·업체 담당자의 이름, 소속, 전화번호, 이메일을 적어 두는 곳입니다. 일지를 쓸 때 담당자를 골라 붙일 수 있습니다.",
+                "장비·업체 담당자의 이름, 소속, 전화번호, 이메일을 모아 두는 명함첩입니다. 매뉴얼을 쓸 때 명함을 골라 붙일 수 있습니다.",
                 14f,
                 Ui.SUB
             ).apply { setLineSpacing(dp(4).toFloat(), 1f) },
@@ -132,7 +134,7 @@ class ContactsActivity : ComponentActivity() {
         )
         empty = Ui.text(
             this,
-            "아직 담당자가 없습니다.\n위쪽 「담당자 추가」나 「명함 사진으로 추가」로 첫 명함을 만들어 보세요.",
+            "아직 명함이 없습니다.\n위쪽 「＋ 명함 추가」나 「명함 사진으로 추가」로 첫 명함을 만들어 보세요.",
             15f,
             Ui.SUB
         ).apply {
@@ -178,7 +180,7 @@ class ContactsActivity : ComponentActivity() {
             Ui.text(this, contact.name, 19f, Ui.TEXT, true),
             LinearLayout.LayoutParams(0, Ui.WRAP, 1f)
         )
-        head.addView(Ui.pill(this, "담당자", Ui.ACCENT))
+        head.addView(Ui.pill(this, "명함", Ui.ACCENT))
         card.addView(head, LinearLayout.LayoutParams(Ui.MATCH, Ui.WRAP))
 
         if (contact.affiliationLabel().isNotBlank()) {
@@ -203,27 +205,33 @@ class ContactsActivity : ComponentActivity() {
             )
         }
 
+        // 두 줄로 나눠 버튼 글씨가 잘리지 않게 한다
         val actions = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
         if (contact.phone.isNotBlank()) {
-            actions.addView(Ui.button(this, "전화 걸기", Ui.alpha(Ui.ACCENT, 0.10f), Ui.ACCENT).apply {
-                setOnClickListener { dial(contact.phone) }
-            }, LinearLayout.LayoutParams(0, Ui.WRAP, 1f).apply { rightMargin = dp(4) })
+            actions.addView(Ui.tintBtn(this, "전화 걸기", Ui.ACCENT, sizeSp = 15f) {
+                dial(contact.phone)
+            }, LinearLayout.LayoutParams(0, Ui.WRAP, 1f).apply { rightMargin = dp(6) })
         }
         if (contact.email.isNotBlank()) {
-            actions.addView(Ui.button(this, "메일 보내기", Ui.alpha(Ui.ACCENT, 0.10f), Ui.ACCENT).apply {
-                setOnClickListener { mail(contact.email) }
-            }, LinearLayout.LayoutParams(0, Ui.WRAP, 1f).apply { leftMargin = dp(4); rightMargin = dp(4) })
+            actions.addView(Ui.tintBtn(this, "메일 보내기", Ui.ACCENT, sizeSp = 15f) {
+                mail(contact.email)
+            }, LinearLayout.LayoutParams(0, Ui.WRAP, 1f).apply {
+                leftMargin = if (contact.phone.isNotBlank()) dp(6) else 0
+            })
         }
-        actions.addView(Ui.textButton(this, "수정", Ui.ACCENT).apply {
-            setOnClickListener { editContact(contact) }
-        })
-        actions.addView(Ui.textButton(this, "삭제", Ui.RED).apply {
-            setOnClickListener { confirmDelete(contact) }
-        })
-        card.addView(actions, LinearLayout.LayoutParams(Ui.MATCH, Ui.WRAP).apply { topMargin = dp(12) })
+        card.addView(actions, LinearLayout.LayoutParams(Ui.MATCH, Ui.WRAP).apply { topMargin = dp(14) })
+
+        val editRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        editRow.addView(Ui.outlineBtn(this, "수정", Ui.ACCENT, sizeSp = 15f) {
+            editContact(contact)
+        }, LinearLayout.LayoutParams(0, Ui.WRAP, 1f).apply { rightMargin = dp(6) })
+        editRow.addView(Ui.dangerBtn(this, "삭제", sizeSp = 15f) {
+            confirmDelete(contact)
+        }, LinearLayout.LayoutParams(0, Ui.WRAP, 1f).apply { leftMargin = dp(6) })
+        card.addView(editRow, LinearLayout.LayoutParams(Ui.MATCH, Ui.WRAP).apply { topMargin = dp(8) })
         return card
     }
 
@@ -406,7 +414,7 @@ class ContactsActivity : ComponentActivity() {
             },
             LinearLayout.LayoutParams(0, Ui.WRAP, 1f).apply { rightMargin = dp(4) }
         )
-        val removePhoto = Ui.textButton(this, "사진 지우기", Ui.RED).apply {
+        val removePhoto = Ui.dangerBtn(this, "사진 지우기", sizeSp = 14f, minHeightDp = 44, padH = 12).apply {
             setOnClickListener {
                 formState.photoPath = ""
                 formState.refreshPhoto()
@@ -498,7 +506,7 @@ class ContactsActivity : ComponentActivity() {
             addView(form, FrameLayout.LayoutParams(Ui.MATCH, Ui.WRAP))
         }
         val dialog = AlertDialog.Builder(this, android.R.style.Theme_Material_Light_Dialog_Alert)
-            .setTitle(if (existing == null) "담당자 추가" else "담당자 수정")
+            .setTitle(if (existing == null) "명함 추가" else "명함 수정")
             .setView(scroll)
             .setPositiveButton("저장", null)
             .setNegativeButton("취소", null)
@@ -533,7 +541,7 @@ class ContactsActivity : ComponentActivity() {
                 )
                 val ok = if (existing == null) db.insertContact(value) > 0 else db.updateContact(value)
                 if (!ok) {
-                    Toast.makeText(this, "담당자를 저장하지 못했습니다", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(this, "명함을 저장하지 못했습니다", Toast.LENGTH_SHORT).show()
                     return@setOnClickListener
                 }
                 formState.saved = true
@@ -554,8 +562,8 @@ class ContactsActivity : ComponentActivity() {
 
     private fun confirmDelete(contact: ContactPerson) {
         AlertDialog.Builder(this, android.R.style.Theme_Material_Light_Dialog_Alert)
-            .setTitle("담당자 삭제")
-            .setMessage("「${contact.name}」 명함을 지울까요?\n연결된 일지는 담당자 없음으로 남습니다.")
+            .setTitle("명함 삭제")
+            .setMessage("「${contact.name}」 명함을 지울까요?\n연결된 매뉴얼은 명함 없음으로 남습니다.")
             .setPositiveButton("삭제") { _, _ ->
                 db.deleteContact(contact.id)
                 render()

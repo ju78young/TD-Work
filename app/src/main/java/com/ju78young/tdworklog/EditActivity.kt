@@ -41,7 +41,7 @@ import java.util.Date
 import java.util.Locale
 
 /**
- * 새 일지 작성 · 기존 일지 수정.
+ * 새 매뉴얼 작성 · 기존 매뉴얼 수정.
  * 사진은 「사진 + 하단 설명」 블록으로, 표는 칸을 직접 고치는 표 블록으로,
  * 일반 파일(PDF·HWP·DOCX 등)은 이름·용량을 보여 주는 첨부 블록으로 붙인다.
  */
@@ -146,18 +146,22 @@ class EditActivity : ComponentActivity() {
         val bar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(8), dp(8), dp(8), dp(4))
+            setPadding(dp(16), dp(10), dp(16), dp(6))
         }
-        bar.addView(Ui.textButton(this, "취소", Ui.SUB).apply {
-            setOnClickListener { askCancel() }
-        })
-        val barTitle = Ui.text(this, "새 일지", 16f, Ui.TEXT, true)
+        bar.addView(
+            Ui.outlineBtn(this, "취소", Ui.SUB, sizeSp = 15f, minHeightDp = 48, padH = 14) {
+                askCancel()
+            },
+            LinearLayout.LayoutParams(Ui.WRAP, Ui.WRAP)
+        )
+        val barTitle = Ui.text(this, "새 매뉴얼", 17f, Ui.TEXT, true)
         bar.addView(barTitle, LinearLayout.LayoutParams(0, Ui.WRAP, 1f).apply { gravity = Gravity.CENTER })
-        bar.addView(Ui.textButton(this, "저장", Ui.ACCENT).apply {
-            setOnClickListener { save() }
-        })
+        bar.addView(
+            Ui.primaryBtn(this, "저장", sizeSp = 16f, minHeightDp = 48) { save() },
+            LinearLayout.LayoutParams(Ui.WRAP, Ui.WRAP)
+        )
         column.addView(bar)
-        if (entryId > 0L) barTitle.text = "일지 수정"
+        if (entryId > 0L) barTitle.text = "매뉴얼 수정"
 
         val scroll = ScrollView(this)
         val form = LinearLayout(this).apply {
@@ -209,18 +213,18 @@ class EditActivity : ComponentActivity() {
         form.addView(dateTv, LinearLayout.LayoutParams(Ui.MATCH, Ui.WRAP))
 
         // 담당자 명함 연결
-        form.addView(Ui.label(this, "담당자"), LinearLayout.LayoutParams(Ui.MATCH, Ui.WRAP).apply { topMargin = dp(16) })
-        contactTv = Ui.text(this, "담당자 선택", 16f, Ui.TEXT).apply {
+        form.addView(Ui.label(this, "명함"), LinearLayout.LayoutParams(Ui.MATCH, Ui.WRAP).apply { topMargin = dp(16) })
+        contactTv = Ui.text(this, "명함 고르기", 16f, Ui.TEXT).apply {
             background = Ui.round(Ui.CARD, dpf(12), Ui.LINE, dp(1))
             gravity = Gravity.CENTER_VERTICAL
             minHeight = dp(56)
             setPadding(dp(16), dp(12), dp(16), dp(12))
-            contentDescription = "담당자 선택"
+            contentDescription = "명함 고르기"
             setOnClickListener { pickContact() }
         }
         form.addView(contactTv, LinearLayout.LayoutParams(Ui.MATCH, Ui.WRAP))
         form.addView(
-            Ui.text(this, "담당자를 붙이면 상세 화면과 PDF에 명함·연락처가 함께 나옵니다.", 13f, Ui.SUB)
+            Ui.text(this, "명함을 붙이면 상세 화면과 PDF에 이름·연락처가 함께 나옵니다.", 13f, Ui.SUB)
                 .apply { setLineSpacing(dp(4).toFloat(), 1f) },
             LinearLayout.LayoutParams(Ui.MATCH, Ui.WRAP).apply { topMargin = dp(8) }
         )
@@ -308,19 +312,11 @@ class EditActivity : ComponentActivity() {
     }
 
     private fun miniButton(label: String, onClick: () -> Unit): TextView =
-        Ui.text(this, label, 14f, Ui.SUB, true).apply {
-            background = Ui.round(0xFFF2F4F7.toInt(), dpf(12), Ui.LINE, dp(1))
-            gravity = Gravity.CENTER
-            minWidth = dp(Ui.TOUCH_DP)
-            minHeight = dp(Ui.TOUCH_DP)
-            setPadding(dp(12), dp(12), dp(12), dp(12))
-            contentDescription = when (label) {
-                "↑" -> "위로 이동"
-                "↓" -> "아래로 이동"
-                else -> label
-            }
-            setOnClickListener { onClick() }
-        }
+        Ui.btn(
+            this, label, 0xFFF2F4F7.toInt(), Ui.SUB, stroke = Ui.LINE,
+            sizeSp = 14f, minHeightDp = 46, minWidthDp = Ui.TOUCH_DP, radiusDp = 10, padH = 12,
+            onClick = onClick
+        )
 
     private fun paintChips() {
         for ((name, chip) in chips) {
@@ -334,7 +330,7 @@ class EditActivity : ComponentActivity() {
         val contact = db.contact(contactId)
         if (contact == null) {
             contactId = 0L
-            contactTv.text = "담당자 선택 (없음)"
+            contactTv.text = "명함 없음"
             contactTv.setTextColor(Ui.SUB)
             return
         }
@@ -347,15 +343,15 @@ class EditActivity : ComponentActivity() {
     private fun pickContact() {
         val contacts = db.contacts()
         val labels = ArrayList<String>()
-        labels += "담당자 없음"
+        labels += "명함 없음"
         contacts.forEach { contact ->
             val detail = listOf(contact.affiliationLabel(), contact.contactLabel())
                 .filter { it.isNotBlank() }.joinToString(" · ")
             labels += if (detail.isBlank()) contact.name else "${contact.name} · $detail"
         }
-        labels += "담당자 명함 관리 · 추가"
+        labels += "명함 관리 · 추가"
         AlertDialog.Builder(this, android.R.style.Theme_Material_Light_Dialog_Alert)
-            .setTitle("담당자 선택")
+            .setTitle("명함 고르기")
             .setItems(labels.toTypedArray()) { _, which ->
                 when {
                     which == 0 -> {
@@ -482,11 +478,15 @@ class EditActivity : ComponentActivity() {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
-        controls.addView(miniButton("↑") { move(index, -1) })
-        controls.addView(miniButton("↓") { move(index, 1) }, LinearLayout.LayoutParams(Ui.WRAP, Ui.WRAP).apply { leftMargin = dp(5) })
+        controls.addView(miniButton("↑") { move(index, -1) }, LinearLayout.LayoutParams(dp(54), Ui.WRAP))
+        controls.addView(miniButton("↓") { move(index, 1) }, LinearLayout.LayoutParams(dp(54), Ui.WRAP).apply { leftMargin = dp(6) })
         controls.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
-        controls.addView(miniButton("사진 삭제") { removePhotoBlock(block) })
-        card.addView(controls, LinearLayout.LayoutParams(Ui.MATCH, Ui.WRAP).apply { topMargin = dp(8) })
+        controls.addView(
+            Ui.dangerBtn(this, "사진 삭제", sizeSp = 14f, minHeightDp = 46, padH = 14) {
+                removePhotoBlock(block)
+            }
+        )
+        card.addView(controls, LinearLayout.LayoutParams(Ui.MATCH, Ui.WRAP).apply { topMargin = dp(10) })
         return card
     }
 
@@ -545,29 +545,40 @@ class EditActivity : ComponentActivity() {
         scroller.addView(grid)
         card.addView(scroller, LinearLayout.LayoutParams(Ui.MATCH, Ui.WRAP).apply { topMargin = dp(8) })
 
-        val controls = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
+        // 표 크기 — 한 줄에 네 버튼이 칸을 나눠 갖는다
+        val sizeControls = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        val sizeButtons = listOf(
+            "행 ＋" to { resize(block, +1, 0) },
+            "행 －" to { resize(block, -1, 0) },
+            "열 ＋" to { resize(block, 0, +1) },
+            "열 －" to { resize(block, 0, -1) }
+        )
+        sizeButtons.forEachIndexed { i, entry ->
+            val (label, action) = entry
+            sizeControls.addView(miniButton(label) { action() },
+                LinearLayout.LayoutParams(0, Ui.WRAP, 1f).apply {
+                    leftMargin = if (i == 0) 0 else dp(5)
+                })
         }
-        controls.addView(miniButton("행 ＋") { resize(block, +1, 0) })
-        controls.addView(miniButton("행 －") { resize(block, -1, 0) }, LinearLayout.LayoutParams(Ui.WRAP, Ui.WRAP).apply { leftMargin = dp(5) })
-        controls.addView(miniButton("열 ＋") { resize(block, 0, +1) }, LinearLayout.LayoutParams(Ui.WRAP, Ui.WRAP).apply { leftMargin = dp(5) })
-        controls.addView(miniButton("열 －") { resize(block, 0, -1) }, LinearLayout.LayoutParams(Ui.WRAP, Ui.WRAP).apply { leftMargin = dp(5) })
-        controls.addView(miniButton(if (block.hasHeader) "머리글 끔" else "머리글 켬") {
-            block.hasHeader = !block.hasHeader
-            renderBlocks()
-        }, LinearLayout.LayoutParams(Ui.WRAP, Ui.WRAP).apply { leftMargin = dp(5) })
-        card.addView(controls, LinearLayout.LayoutParams(Ui.MATCH, Ui.WRAP).apply { topMargin = dp(8) })
+        card.addView(sizeControls, LinearLayout.LayoutParams(Ui.MATCH, Ui.WRAP).apply { topMargin = dp(10) })
 
         val order = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
-        order.addView(miniButton("↑") { move(index, -1) })
-        order.addView(miniButton("↓") { move(index, 1) }, LinearLayout.LayoutParams(Ui.WRAP, Ui.WRAP).apply { leftMargin = dp(5) })
-        order.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
-        order.addView(Ui.text(this, "${block.cells.size}행 × ${block.cells.maxOfOrNull { it.size } ?: 0}열", 11f, Ui.SUB))
+        order.addView(miniButton(if (block.hasHeader) "머리글 끔" else "머리글 켬") {
+            block.hasHeader = !block.hasHeader
+            renderBlocks()
+        }, LinearLayout.LayoutParams(0, Ui.WRAP, 1f))
+        order.addView(miniButton("↑ 위로") { move(index, -1) },
+            LinearLayout.LayoutParams(0, Ui.WRAP, 1f).apply { leftMargin = dp(5) })
+        order.addView(miniButton("↓ 아래로") { move(index, 1) },
+            LinearLayout.LayoutParams(0, Ui.WRAP, 1f).apply { leftMargin = dp(5) })
         card.addView(order, LinearLayout.LayoutParams(Ui.MATCH, Ui.WRAP).apply { topMargin = dp(6) })
+        card.addView(
+            Ui.text(this, "${block.cells.size}행 × ${block.cells.maxOfOrNull { it.size } ?: 0}열", 12f, Ui.SUB),
+            LinearLayout.LayoutParams(Ui.MATCH, Ui.WRAP).apply { topMargin = dp(6) }
+        )
         return card
     }
 
@@ -581,8 +592,8 @@ class EditActivity : ComponentActivity() {
             gravity = Gravity.CENTER_VERTICAL
         }
         row.addView(
-            Ui.pill(this, "첨부", Ui.ACCENT).apply { setPadding(0, 0, dp(8), 0) },
-            LinearLayout.LayoutParams(Ui.WRAP, Ui.WRAP)
+            Ui.pill(this, LogAttachment.typeLabelOf(block.name, block.mime), Ui.ACCENT),
+            LinearLayout.LayoutParams(Ui.WRAP, Ui.WRAP).apply { rightMargin = dp(10) }
         )
         val info = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         info.addView(Ui.text(this, block.name, 14f, Ui.TEXT, true).apply {

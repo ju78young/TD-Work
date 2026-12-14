@@ -193,7 +193,7 @@ object PdfExportFlow {
     fun book(activity: Activity) {
         val db = LogDb.get(activity)
         if (db.list("", com.ju78young.tdworklog.data.Categories.ALL).isEmpty()) {
-            Toast.makeText(activity, "내보낼 일지가 없습니다. 먼저 일지를 적어 주세요", Toast.LENGTH_LONG).show()
+            Toast.makeText(activity, "내보낼 매뉴얼이 없습니다. 먼저 매뉴얼을 적어 주세요", Toast.LENGTH_LONG).show()
             return
         }
         val file = File(PdfSave.dir(activity), PdfSave.bookFileName())
@@ -227,7 +227,7 @@ object PdfExportFlow {
             .setTitle("PDF 를 만들었습니다")
             .setMessage(
                 "${result.file.name}\n" +
-                    "일지 ${result.entries}건 · ${result.pages}쪽\n" +
+                    "매뉴얼 ${result.entries}건 · ${result.pages}쪽\n" +
                     "사진 배치: 한 페이지에 ${PdfPhotoGrid.normalize(perPage)}장\n" +
                     (if (attachments.isNotEmpty()) "첨부 파일 ${attachments.size}개\n" else "") +
                     "저장 위치: $where"

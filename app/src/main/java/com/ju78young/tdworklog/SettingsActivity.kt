@@ -55,15 +55,19 @@ class SettingsActivity : ComponentActivity() {
         root.addView(column, FrameLayout.LayoutParams(Ui.MATCH, Ui.MATCH))
 
         val bar = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(8), dp(8), dp(16), dp(4))
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(16), dp(10), dp(16), dp(2))
         }
-        bar.addView(Ui.textButton(this, "뒤로", Ui.SUB).apply {
-            contentDescription = "뒤로 가기"
-            setOnClickListener { finish() }
-        })
-        bar.addView(Ui.text(this, "설정 · 백업 · PDF · 업데이트", 16f, Ui.TEXT, true), LinearLayout.LayoutParams(0, Ui.WRAP, 1f))
+        bar.addView(
+            Ui.outlineBtn(this, "‹  업무메뉴얼", Ui.TEXT, sizeSp = 15f, minHeightDp = 46, padH = 14) {
+                finish()
+            },
+            LinearLayout.LayoutParams(Ui.WRAP, Ui.WRAP)
+        )
+        bar.addView(
+            Ui.text(this, "설정 · 백업 · PDF 출력", 20f, Ui.TEXT, true),
+            LinearLayout.LayoutParams(Ui.WRAP, Ui.WRAP).apply { topMargin = dp(10) }
+        )
         column.addView(bar)
 
         val scroll = ScrollView(this)
@@ -82,14 +86,24 @@ class SettingsActivity : ComponentActivity() {
         infoCard.addView(info, LinearLayout.LayoutParams(Ui.MATCH, Ui.WRAP).apply { topMargin = dp(4) })
         body.addView(infoCard, LinearLayout.LayoutParams(Ui.MATCH, Ui.WRAP))
 
-        // PDF 내보내기
-        body.addView(Ui.label(this, "PDF 내보내기"), LinearLayout.LayoutParams(Ui.MATCH, Ui.WRAP).apply { topMargin = dp(20) })
-        body.addView(actionCard(
-            "전체 일지 PDF 내보내기",
-            "표지·목차를 앞에 두고 일지를 차례로 묶어 한 권 PDF 로 만듭니다. 표와 사진(아래 설명)도 함께 들어갑니다."
-        ) { PdfExportFlow.book(this) }, LinearLayout.LayoutParams(Ui.MATCH, Ui.WRAP))
+        // PDF 출력 — 메인에서 옮겨 온 전체 출력
+        body.addView(Ui.label(this, "PDF 출력"), LinearLayout.LayoutParams(Ui.MATCH, Ui.WRAP).apply { topMargin = dp(20) })
         body.addView(
-            Ui.text(this, "일지 한 건만 필요하면 그 일지를 열고 위쪽 「PDF」를 누르면 됩니다.", 13f, Ui.SUB),
+            Ui.primaryBtn(this, "전체 매뉴얼 PDF 출력", sizeSp = 17f, minHeightDp = 56) {
+                PdfExportFlow.book(this)
+            },
+            LinearLayout.LayoutParams(Ui.MATCH, Ui.WRAP)
+        )
+        body.addView(
+            Ui.text(
+                this,
+                "표지·목차를 앞에 두고 매뉴얼을 차례로 묶어 한 권 PDF 로 만듭니다. 표와 사진(아래 설명)도 함께 들어갑니다.",
+                13f, Ui.SUB
+            ).apply { setLineSpacing(dp(3).toFloat(), 1f) },
+            LinearLayout.LayoutParams(Ui.MATCH, Ui.WRAP).apply { topMargin = dp(8) }
+        )
+        body.addView(
+            Ui.text(this, "매뉴얼 한 건만 필요하면 그 매뉴얼을 열고 위쪽 「PDF 출력」을 누르면 됩니다.", 13f, Ui.SUB),
             LinearLayout.LayoutParams(Ui.MATCH, Ui.WRAP).apply { topMargin = dp(6) }
         )
 
@@ -105,38 +119,50 @@ class SettingsActivity : ComponentActivity() {
             ).apply { setLineSpacing(dp(2).toFloat(), 1f) },
             LinearLayout.LayoutParams(Ui.MATCH, Ui.WRAP).apply { topMargin = dp(4) }
         )
-        val perPageRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        // 2장씩 두 줄로 놓아 「2장 (2×1)」 같은 이름이 잘리지 않게 한다
+        val perPageBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         val perPageChips = HashMap<Int, TextView>()
         fun paintPerPage() {
             val now = AppPrefs.pdfPhotosPerPage(this)
             for ((n, chip) in perPageChips) {
                 val on = n == now
-                chip.background = if (on) Ui.round(Ui.ACCENT, dpf(8)) else Ui.round(Ui.CARD, dpf(8), Ui.LINE, dp(1))
+                chip.background = if (on) Ui.round(Ui.ACCENT, dpf(10)) else Ui.round(Ui.CARD, dpf(10), Ui.LINE, dp(1))
                 chip.setTextColor(if (on) android.graphics.Color.WHITE else Ui.SUB)
             }
         }
-        for (n in PdfPhotoGrid.COUNTS) {
-            val label = when (n) {
-                1 -> "1장"
-                2 -> "2장 (2×1)"
-                4 -> "4장 (2×2)"
-                else -> "6장 (2×3)"
-            }
-            val chip = Ui.text(this, label, 14f, Ui.SUB, true).apply {
-                gravity = Gravity.CENTER
-                minHeight = dp(Ui.TOUCH_DP)
-                setPadding(dp(8), dp(12), dp(8), dp(12))
-                contentDescription = "한 페이지에 $label"
-                setOnClickListener {
-                    AppPrefs.setPdfPhotosPerPage(this@SettingsActivity, n)
-                    paintPerPage()
-                    toast("한 페이지에 $label 으로 정했습니다")
+        PdfPhotoGrid.COUNTS.chunked(2).forEachIndexed { rowIndex, pair ->
+            val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+            pair.forEachIndexed { i, n ->
+                val label = when (n) {
+                    1 -> "1장"
+                    2 -> "2장 (2×1)"
+                    4 -> "4장 (2×2)"
+                    else -> "6장 (2×3)"
                 }
+                val chip = Ui.text(this, label, 14f, Ui.SUB, true).apply {
+                    gravity = Gravity.CENTER
+                    minHeight = dp(Ui.TOUCH_DP)
+                    setPadding(dp(8), dp(12), dp(8), dp(12))
+                    contentDescription = "한 페이지에 $label"
+                    setOnClickListener {
+                        AppPrefs.setPdfPhotosPerPage(this@SettingsActivity, n)
+                        paintPerPage()
+                        toast("한 페이지에 $label 으로 정했습니다")
+                    }
+                }
+                perPageChips[n] = chip
+                row.addView(chip, LinearLayout.LayoutParams(0, Ui.WRAP, 1f).apply {
+                    leftMargin = if (i == 0) 0 else dp(8)
+                })
             }
-            perPageChips[n] = chip
-            perPageRow.addView(chip, LinearLayout.LayoutParams(0, Ui.WRAP, 1f).apply { rightMargin = if (n == PdfPhotoGrid.COUNTS.last()) 0 else dp(8) })
+            if (pair.size == 1) {
+                row.addView(View(this), LinearLayout.LayoutParams(0, Ui.WRAP, 1f).apply { leftMargin = dp(8) })
+            }
+            perPageBox.addView(row, LinearLayout.LayoutParams(Ui.MATCH, Ui.WRAP).apply {
+                topMargin = if (rowIndex == 0) 0 else dp(8)
+            })
         }
-        perPageCard.addView(perPageRow, LinearLayout.LayoutParams(Ui.MATCH, Ui.WRAP).apply { topMargin = dp(10) })
+        perPageCard.addView(perPageBox, LinearLayout.LayoutParams(Ui.MATCH, Ui.WRAP).apply { topMargin = dp(12) })
         paintPerPage()
         body.addView(perPageCard, LinearLayout.LayoutParams(Ui.MATCH, Ui.WRAP).apply { topMargin = dp(10) })
 
@@ -144,11 +170,11 @@ class SettingsActivity : ComponentActivity() {
         body.addView(Ui.label(this, "기기 안 zip 백업"), LinearLayout.LayoutParams(Ui.MATCH, Ui.WRAP).apply { topMargin = dp(20) })
         body.addView(actionCard(
             "백업 내보내기 (ZIP)",
-            "일지 전체·담당자 명함(사진 포함)·사진·표·첨부 파일을 zip 한 파일로 저장합니다. 이전 판의 백업도 그대로 읽습니다."
+            "매뉴얼 전체·명함(사진 포함)·사진·표·첨부 파일을 zip 한 파일로 저장합니다. 이전 판의 백업도 그대로 읽습니다."
         ) { createDoc.launch(BackupManager.suggestedFileName()) }, LinearLayout.LayoutParams(Ui.MATCH, Ui.WRAP))
         body.addView(actionCard(
             "백업 가져오기 (ZIP)",
-            "내보낸 zip 을 불러옵니다. 지금 일지에 더해지고, 같은 기본 자료(쪽 번호)는 건너뜁니다."
+            "내보낸 zip 을 불러옵니다. 지금 매뉴얼에 더해지고, 같은 기본 자료(쪽 번호)는 건너뜁니다."
         ) { openDoc.launch(arrayOf("*/*")) }, LinearLayout.LayoutParams(Ui.MATCH, Ui.WRAP).apply { topMargin = dp(10) })
 
         // 업데이트
@@ -178,15 +204,15 @@ class SettingsActivity : ComponentActivity() {
         body.addView(
             Ui.text(
                 this,
-                "· 일지와 사진·첨부 파일은 이 기기 안에만 저장됩니다. 백업은 zip 파일로만 합니다.\n" +
-                    "· PDF·zip 백업에는 일지 내용과 사진·첨부 파일이 그대로 들어 있습니다. 공개 링크로 두지 마세요.\n" +
+                "· 매뉴얼과 사진·첨부 파일은 이 기기 안에만 저장됩니다. 백업은 zip 파일로만 합니다.\n" +
+                    "· PDF·zip 백업에는 매뉴얼 내용과 사진·첨부 파일이 그대로 들어 있습니다. 공개 링크로 두지 마세요.\n" +
                     "· 앱을 지우면 앱 안의 자료도 함께 지워집니다. 지우기 전에 꼭 백업하세요.",
                 13f, Ui.SUB
             ).apply { setLineSpacing(dp(4).toFloat(), 1f) },
             LinearLayout.LayoutParams(Ui.MATCH, Ui.WRAP).apply { topMargin = dp(2) }
         )
 
-        body.addView(Ui.text(this, "TD 업무일지 v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})", 13f, Ui.SUB),
+        body.addView(Ui.text(this, "업무메뉴얼 v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})", 13f, Ui.SUB),
             LinearLayout.LayoutParams(Ui.MATCH, Ui.WRAP).apply { topMargin = dp(22) })
 
         return root
@@ -203,7 +229,10 @@ class SettingsActivity : ComponentActivity() {
             gravity = Gravity.CENTER_VERTICAL
         }
         head.addView(Ui.text(this, title, 16f, Ui.TEXT, true), LinearLayout.LayoutParams(0, Ui.WRAP, 1f))
-        head.addView(Ui.text(this, "열기", 14f, Ui.ACCENT, true))
+        head.addView(
+            Ui.tintBtn(this, "열기", Ui.ACCENT, sizeSp = 14f, minHeightDp = 44, padH = 14),
+            LinearLayout.LayoutParams(Ui.WRAP, Ui.WRAP)
+        )
         card.addView(head, LinearLayout.LayoutParams(Ui.MATCH, Ui.WRAP))
         card.addView(Ui.text(this, desc, 13f, Ui.SUB).apply { setLineSpacing(dp(3).toFloat(), 1f) },
             LinearLayout.LayoutParams(Ui.MATCH, Ui.WRAP).apply { topMargin = dp(5) })
@@ -256,8 +285,8 @@ class SettingsActivity : ComponentActivity() {
         val dir = ImageStore.photosDir(this)
         val bytes = dir.listFiles()?.sumOf { it.length() } ?: 0L
         val mb = bytes / 1024.0 / 1024.0
-        info.text = "내 일지 ${mine}건" + (if (builtin > 0) " · 기본 자료 ${builtin}쪽" else "") +
-            " · 담당자 ${db.contacts().size}명 · 사진 ${photos}장\n" +
+        info.text = "내 매뉴얼 ${mine}건" + (if (builtin > 0) " · 기본 자료 ${builtin}쪽" else "") +
+            " · 명함 ${db.contacts().size}장 · 사진 ${photos}장\n" +
             "사진 용량 ${String.format("%.1f", mb)}MB · 앱 버전 ${BuildConfig.VERSION_NAME}"
     }
 
@@ -268,7 +297,7 @@ class SettingsActivity : ComponentActivity() {
                 contentResolver.openOutputStream(uri)?.use { out -> BackupManager.exportZip(this, db, out) }
             }.getOrNull()
             runOnUiThread {
-                if (count != null) toast("일지 ${count}건을 백업했습니다")
+                if (count != null) toast("매뉴얼 ${count}건을 백업했습니다")
                 else toast("백업하지 못했습니다 (저장 위치 확인)")
             }
         }.start()
@@ -277,7 +306,7 @@ class SettingsActivity : ComponentActivity() {
     private fun confirmImport(uri: Uri) {
         AlertDialog.Builder(this, android.R.style.Theme_Material_Light_Dialog_Alert)
             .setTitle("백업 가져오기")
-            .setMessage("지금 일지에 더해집니다. 같은 기본 자료는 중복되지 않습니다.")
+            .setMessage("지금 매뉴얼에 더해집니다. 같은 기본 자료는 중복되지 않습니다.")
             .setPositiveButton("가져오기") { _, _ -> importFrom(uri) }
             .setNegativeButton("취소", null)
             .show()
@@ -294,7 +323,7 @@ class SettingsActivity : ComponentActivity() {
                 if (result == null) {
                     toast("가져오지 못했습니다 (zip 파일인지 확인)")
                 } else {
-                    toast("일지 ${result.added}건 · 사진 ${result.photos}장 추가" +
+                    toast("매뉴얼 ${result.added}건 · 사진 ${result.photos}장 추가" +
                         if (result.skipped > 0) " (건너뜀 ${result.skipped}건)" else "")
                 }
             }

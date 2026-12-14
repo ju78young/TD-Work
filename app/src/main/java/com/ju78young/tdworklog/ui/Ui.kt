@@ -77,24 +77,98 @@ object Ui {
             elevation = dpf(ctx, 1)
         }
 
-    fun button(ctx: Context, value: String, bg: Int, fg: Int): TextView =
-        text(ctx, value, 15f, fg, true).apply {
-            background = round(bg, dpf(ctx, 12))
-            gravity = Gravity.CENTER
-            minHeight = dp(ctx, TOUCH_DP)
-            setPadding(dp(ctx, 16), dp(ctx, 12), dp(ctx, 16), dp(ctx, 12))
-            contentDescription = value
-        }
+    /**
+     * 모든 버튼의 바탕 — 둥근 네모 상자 안에 굵은 글씨를 넣고,
+     * 높이를 최소 [minHeightDp](기본 48dp)로 잡아 손가락으로 편하게 누르게 한다.
+     */
+    fun btn(
+        ctx: Context,
+        value: String,
+        bg: Int,
+        fg: Int,
+        stroke: Int = 0,
+        sizeSp: Float = 15f,
+        minHeightDp: Int = TOUCH_DP,
+        minWidthDp: Int = 0,
+        widthDp: Int = 0,
+        radiusDp: Int = 12,
+        padH: Int = 16,
+        onClick: (() -> Unit)? = null
+    ): TextView = text(ctx, value, sizeSp, fg, true).apply {
+        gravity = Gravity.CENTER
+        maxLines = 1
+        background = round(bg, dpf(ctx, radiusDp), stroke, if (stroke != 0) dp(ctx, 1) else 0)
+        setPadding(dp(ctx, padH), dp(ctx, 10), dp(ctx, padH), dp(ctx, 10))
+        minHeight = dp(ctx, minHeightDp)
+        if (minWidthDp > 0) minWidth = dp(ctx, minWidthDp)
+        if (widthDp > 0) minWidth = dp(ctx, widthDp)
+        isClickable = true
+        isFocusable = true
+        contentDescription = value
+        if (onClick != null) setOnClickListener { onClick() }
+    }
 
-    /** 상단 막대처럼 글자만 있는 버튼도 48dp 터치 영역을 확보한다. */
+    /** 가장 중요한 버튼 — 파란 바탕에 흰 글씨 */
+    fun primaryBtn(
+        ctx: Context,
+        value: String,
+        sizeSp: Float = 16f,
+        minHeightDp: Int = 52,
+        onClick: (() -> Unit)? = null
+    ): TextView = btn(
+        ctx, value, ACCENT, Color.WHITE,
+        sizeSp = sizeSp, minHeightDp = minHeightDp, radiusDp = 13, onClick = onClick
+    )
+
+    /** 보조 동작 — 옅은 파란 바탕 */
+    fun tintBtn(
+        ctx: Context,
+        value: String,
+        color: Int = ACCENT,
+        sizeSp: Float = 15f,
+        minHeightDp: Int = TOUCH_DP,
+        minWidthDp: Int = 0,
+        padH: Int = 16,
+        onClick: (() -> Unit)? = null
+    ): TextView = btn(
+        ctx, value, alpha(color, 0.10f), color,
+        sizeSp = sizeSp, minHeightDp = minHeightDp, minWidthDp = minWidthDp, padH = padH, onClick = onClick
+    )
+
+    /** 흰 바탕에 테두리 — 대부분의 보조 버튼 */
+    fun outlineBtn(
+        ctx: Context,
+        value: String,
+        color: Int = TEXT,
+        sizeSp: Float = 15f,
+        minHeightDp: Int = TOUCH_DP,
+        minWidthDp: Int = 0,
+        padH: Int = 16,
+        onClick: (() -> Unit)? = null
+    ): TextView = btn(
+        ctx, value, CARD, color, stroke = LINE,
+        sizeSp = sizeSp, minHeightDp = minHeightDp, minWidthDp = minWidthDp, padH = padH, onClick = onClick
+    )
+
+    /** 지우기처럼 되돌리기 어려운 동작 — 붉은 테두리·붉은 글씨 */
+    fun dangerBtn(
+        ctx: Context,
+        value: String,
+        sizeSp: Float = 15f,
+        minHeightDp: Int = TOUCH_DP,
+        padH: Int = 16,
+        onClick: (() -> Unit)? = null
+    ): TextView = btn(
+        ctx, value, alpha(RED, 0.07f), RED, stroke = alpha(RED, 0.42f),
+        sizeSp = sizeSp, minHeightDp = minHeightDp, padH = padH, onClick = onClick
+    )
+
+    fun button(ctx: Context, value: String, bg: Int, fg: Int): TextView =
+        btn(ctx, value, bg, fg)
+
+    /** 글자만 있던 옛 버튼 자리 — 이제 같은 규칙의 네모 상자로 그린다 */
     fun textButton(ctx: Context, value: String, color: Int = TEXT, sizeSp: Float = 15f): TextView =
-        text(ctx, value, sizeSp, color, true).apply {
-            gravity = Gravity.CENTER
-            minWidth = dp(ctx, TOUCH_DP)
-            minHeight = dp(ctx, TOUCH_DP)
-            setPadding(dp(ctx, 12), dp(ctx, 12), dp(ctx, 12), dp(ctx, 12))
-            contentDescription = value
-        }
+        btn(ctx, value, CARD, color, stroke = LINE, sizeSp = sizeSp, minHeightDp = TOUCH_DP, padH = 12)
 
     fun hline(ctx: Context): View = View(ctx).apply {
         setBackgroundColor(LINE)
