@@ -230,7 +230,9 @@ class ContactPickerTest {
         // 목록 위에 「명함 없음」, 아래에 「명함 관리 · 추가」
         assertNotNull("명함 없음 선택 칸이 없다", findByDescription(root, "명함 없음 선택"))
         assertTrue("명함 관리 버튼이 없다", texts.contains("＋ 명함 관리 · 추가"))
-        assertTrue("검색창이 없다", findEdit(root, "명함 선택 검색") != null)
+        val search = findEdit(root, "명함 선택 검색")
+        assertNotNull("검색창이 없다", search)
+        assertFalse("창을 열자마자 검색창에 초점이 가 키보드가 목록을 가린다", search!!.isFocused)
         assertEquals("모르는 명함이 섞였다", 2, texts.count { it == "홍길동" || it == "김철수" })
     }
 

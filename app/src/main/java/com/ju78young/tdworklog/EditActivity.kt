@@ -476,12 +476,13 @@ class EditActivity : ComponentActivity() {
             .create()
         pickDialog = dialog
         dialog.setOnDismissListener { if (pickDialog === dialog) pickDialog = null }
-        dialog.setOnShowListener {
-            // 검색창이 먼저 잡히면 키보드가 올라와 목록을 가린다 — 키보드는 검색창을 눌렀을 때만 띄운다
-            dialog.window?.setSoftInputMode(
-                android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN
-            )
-        }
+        // 검색창이 먼저 잡히면 키보드가 올라와 명함 목록을 가린다.
+        // 창 자체가 처음 초점을 갖게 하고, 키보드는 검색창을 눌렀을 때만 띄운다.
+        content.isFocusableInTouchMode = true
+        content.requestFocus()
+        dialog.window?.setSoftInputMode(
+            android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN
+        )
         dialog.show()
     }
 
