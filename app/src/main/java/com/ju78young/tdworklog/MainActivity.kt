@@ -4,6 +4,7 @@ import android.app.AlertDialog
 import android.content.Intent
 import android.graphics.Color
 import android.graphics.drawable.ColorDrawable
+import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -24,6 +25,7 @@ import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import com.ju78young.tdworklog.data.Categories
+import com.ju78young.tdworklog.data.ContactHit
 import com.ju78young.tdworklog.data.LogDb
 import com.ju78young.tdworklog.data.LogEntry
 import com.ju78young.tdworklog.ui.Ui
@@ -192,6 +194,7 @@ class MainActivity : ComponentActivity() {
             setOnItemClickListener { _, _, position, _ ->
                 val row = listAdapter.rows.getOrNull(position)
                 if (row is Row.Item) openDetail(row.entry.id)
+                if (row is Row.Contact) openContacts()
             }
         }
         adapter = listAdapter
@@ -248,22 +251,29 @@ class MainActivity : ComponentActivity() {
         val all = db.list(query, category)
         val mine = all.filter { !it.isBuiltin }
         val builtin = all.filter { it.isBuiltin }
-        val searching = query.isNotBlank() || category != Categories.ALL
+        val searching = query.isNotBlank()
+        val hits = if (searching) db.searchContactHits(query) else emptyList()
 
+        // 검색어가 있으면 분류 칩과 상관없이 명함도 함께 보여 준다
+        val chipFiltered = category != Categories.ALL
         val rows = ArrayList<Row>()
         if (mine.isNotEmpty()) {
-            rows += Row.Header(if (searching) "내 매뉴얼 · 검색 ${mine.size}건" else "내 매뉴얼 ${mine.size}건")
+            rows += Row.Header(if (searching || chipFiltered) "내 매뉴얼 · 검색 ${mine.size}건" else "내 매뉴얼 ${mine.size}건")
             mine.forEach { rows += Row.Item(it) }
         }
         if (builtin.isNotEmpty()) {
-            rows += Row.Header(if (searching) "기본 자료 · 검색 ${builtin.size}건" else "기본 자료 · PDF ${builtin.size}쪽")
+            rows += Row.Header(if (searching || chipFiltered) "기본 자료 · 검색 ${builtin.size}건" else "기본 자료 · PDF ${builtin.size}쪽")
             builtin.forEach { rows += Row.Item(it) }
+        }
+        if (hits.isNotEmpty()) {
+            rows += Row.Header("명함 ${hits.size}건")
+            hits.forEach { rows += Row.Contact(it) }
         }
 
         adapter.rows = rows
         adapter.notifyDataSetChanged()
 
-        emptyView.text = if (searching) {
+        emptyView.text = if (searching || chipFiltered) {
             "검색 결과가 없습니다.\n다른 낱말로 찾아보세요."
         } else {
             "아직 내 매뉴얼이 없습니다.\n＋ 새 매뉴얼로 첫 기록을 남겨 보세요."
@@ -272,11 +282,17 @@ class MainActivity : ComponentActivity() {
 
         val (myCount, builtinCount, _) = db.counts()
         subtitle.text = when {
-            query.isNotBlank() -> "「$query」 검색 ${all.size}건"
-            category != Categories.ALL -> "$category · ${all.size}건"
+            searching -> listOf("「$query」", "매뉴얼 ${all.size}건")
+                .plus(if (hits.isNotEmpty()) listOf("명함 ${hits.size}건") else emptyList())
+                .joinToString(" · ")
+            chipFiltered -> "$category · ${all.size}건"
             builtinCount > 0 -> "내 매뉴얼 ${myCount}건 · 기본 자료 ${builtinCount}쪽"
             else -> "내 매뉴얼 ${myCount}건"
         }
+    }
+
+    private fun openContacts() {
+        startActivity(Intent(this, ContactsActivity::class.java))
     }
 
     private fun openDetail(id: Long) {
@@ -288,6 +304,7 @@ class MainActivity : ComponentActivity() {
     private sealed class Row {
         data class Header(val text: String) : Row()
         data class Item(val entry: LogEntry) : Row()
+        data class Contact(val hit: ContactHit) : Row()
     }
 
     private inner class LogAdapter : BaseAdapter() {
@@ -297,14 +314,19 @@ class MainActivity : ComponentActivity() {
         override fun getCount(): Int = rows.size
         override fun getItem(position: Int): Any = rows[position]
         override fun getItemId(position: Int): Long = position.toLong()
-        override fun getViewTypeCount(): Int = 2
-        override fun getItemViewType(position: Int): Int = if (rows[position] is Row.Header) 0 else 1
-        override fun isEnabled(position: Int): Boolean = rows[position] is Row.Item
+        override fun getViewTypeCount(): Int = 3
+        override fun getItemViewType(position: Int): Int = when (rows[position]) {
+            is Row.Header -> 0
+            is Row.Item -> 1
+            is Row.Contact -> 2
+        }
+        override fun isEnabled(position: Int): Boolean = rows[position] !is Row.Header
 
         override fun getView(position: Int, convertView: View?, parent: ViewGroup?): View {
             return when (val row = rows[position]) {
                 is Row.Header -> headerView(row.text)
                 is Row.Item -> itemView(row.entry)
+                is Row.Contact -> contactView(row.hit)
             }
         }
 
@@ -362,5 +384,151 @@ class MainActivity : ComponentActivity() {
             holder.setPadding(0, 0, 0, dp(12))
             return holder
         }
+
+        /** 검색으로 걸린 명함 — 이름만 처도 담당 매뉴얼(장비)이 함께 보인다. */
+        private fun contactView(hit: ContactHit): View {
+            val contact = hit.contact
+            val holder = FrameLayout(this@MainActivity)
+            val card = Ui.card(this@MainActivity)
+            card.setPadding(dp(16), dp(16), dp(16), dp(16))
+
+            val head = LinearLayout(this@MainActivity).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+            }
+            head.addView(
+                Ui.text(this@MainActivity, contact.name, 18f, Ui.TEXT, true),
+                LinearLayout.LayoutParams(0, Ui.WRAP, 1f)
+            )
+            head.addView(Ui.pill(this@MainActivity, "명함", Ui.ACCENT))
+            card.addView(head, LinearLayout.LayoutParams(Ui.MATCH, Ui.WRAP))
+
+            if (contact.affiliationLabel().isNotBlank()) {
+                card.addView(
+                    Ui.text(this@MainActivity, contact.affiliationLabel(), 14f, Ui.SUB, true),
+                    LinearLayout.LayoutParams(Ui.MATCH, Ui.WRAP).apply { topMargin = dp(6) }
+                )
+            }
+            if (contact.memo.isNotBlank()) {
+                card.addView(
+                    Ui.text(this@MainActivity, contact.memo, 14f, Ui.SUB).apply {
+                        maxLines = 2
+                        setLineSpacing(dp(3).toFloat(), 1f)
+                    },
+                    LinearLayout.LayoutParams(Ui.MATCH, Ui.WRAP).apply { topMargin = dp(6) }
+                )
+            }
+            val contactLine = listOf(
+                if (contact.phone.isNotBlank()) "전화  ${contact.phone}" else "",
+                if (contact.email.isNotBlank()) "이메일  ${contact.email}" else ""
+            ).filter { it.isNotBlank() }
+            contactLine.forEach { line ->
+                card.addView(
+                    Ui.text(this@MainActivity, line, 14f, Ui.TEXT).apply { setTextIsSelectable(true) },
+                    LinearLayout.LayoutParams(Ui.MATCH, Ui.WRAP).apply { topMargin = dp(4) }
+                )
+            }
+
+            if (hit.manuals.isNotEmpty()) {
+                card.addView(
+                    Ui.label(this@MainActivity, "담당 매뉴얼 ${hit.manuals.size}건"),
+                    LinearLayout.LayoutParams(Ui.MATCH, Ui.WRAP).apply { topMargin = dp(12) }
+                )
+                hit.manuals.take(MAX_MANUAL_ROWS).forEach { entry ->
+                    card.addView(
+                        manualRow(entry),
+                        LinearLayout.LayoutParams(Ui.MATCH, Ui.WRAP).apply { topMargin = dp(6) }
+                    )
+                }
+                if (hit.manuals.size > MAX_MANUAL_ROWS) {
+                    card.addView(
+                        Ui.text(this@MainActivity, "외 ${hit.manuals.size - MAX_MANUAL_ROWS}건은 명함첩에서 모두 볼 수 있습니다", 12f, Ui.SUB),
+                        LinearLayout.LayoutParams(Ui.MATCH, Ui.WRAP).apply { topMargin = dp(6) }
+                    )
+                }
+            } else {
+                card.addView(
+                    Ui.text(this@MainActivity, "연결된 매뉴얼 없음", 13f, Ui.SUB),
+                    LinearLayout.LayoutParams(Ui.MATCH, Ui.WRAP).apply { topMargin = dp(10) }
+                )
+            }
+
+            if (contact.phone.isNotBlank() || contact.email.isNotBlank()) {
+                val actions = LinearLayout(this@MainActivity).apply { orientation = LinearLayout.HORIZONTAL }
+                if (contact.phone.isNotBlank()) {
+                    actions.addView(
+                        Ui.tintBtn(this@MainActivity, "전화 걸기", Ui.ACCENT, sizeSp = 15f) { dial(contact.phone) },
+                        LinearLayout.LayoutParams(0, Ui.WRAP, 1f).apply { rightMargin = dp(6) }
+                    )
+                }
+                if (contact.email.isNotBlank()) {
+                    actions.addView(
+                        Ui.tintBtn(this@MainActivity, "메일 보내기", Ui.ACCENT, sizeSp = 15f) { mail(contact.email) },
+                        LinearLayout.LayoutParams(0, Ui.WRAP, 1f).apply {
+                            leftMargin = if (contact.phone.isNotBlank()) dp(6) else 0
+                        }
+                    )
+                }
+                card.addView(actions, LinearLayout.LayoutParams(Ui.MATCH, Ui.WRAP).apply { topMargin = dp(14) })
+            }
+
+            card.addView(
+                Ui.outlineBtn(this@MainActivity, "명함첩에서 보기", Ui.ACCENT, sizeSp = 15f) { openContacts() },
+                LinearLayout.LayoutParams(Ui.MATCH, Ui.WRAP).apply { topMargin = dp(8) }
+            )
+
+            holder.addView(card, FrameLayout.LayoutParams(Ui.MATCH, Ui.WRAP))
+            holder.setPadding(0, 0, 0, dp(12))
+            return holder
+        }
+
+        /** 담당 매뉴얼 한 줄 — 누르면 그 매뉴얼로 간다. */
+        private fun manualRow(entry: LogEntry): View {
+            val row = LinearLayout(this@MainActivity).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                background = Ui.round(Ui.alpha(Ui.ACCENT, 0.08f), dpf(10))
+                setPadding(dp(12), dp(12), dp(12), dp(12))
+                minimumHeight = dp(48)
+                isClickable = true
+                isFocusable = true
+                contentDescription = "매뉴얼 ${entry.title} 열기"
+                setOnClickListener { openDetail(entry.id) }
+            }
+            row.addView(
+                Ui.text(this@MainActivity, entry.title, 14f, Ui.ACCENT, true).apply {
+                    maxLines = 2
+                    setLineSpacing(dp(2).toFloat(), 1f)
+                },
+                LinearLayout.LayoutParams(0, Ui.WRAP, 1f)
+            )
+            val category = if (entry.category.isNotBlank()) entry.category else "매뉴얼"
+            row.addView(
+                Ui.text(this@MainActivity, "$category ›", 12f, Ui.ACCENT, true),
+                LinearLayout.LayoutParams(Ui.WRAP, Ui.WRAP).apply { leftMargin = dp(8) }
+            )
+            return row
+        }
+    }
+
+    private fun dial(phone: String) {
+        runCatching {
+            startActivity(Intent(Intent.ACTION_DIAL, Uri.parse("tel:${Uri.encode(phone)}")))
+        }.onFailure {
+            Toast.makeText(this, "전화 앱을 열 수 없습니다", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun mail(email: String) {
+        runCatching {
+            startActivity(Intent(Intent.ACTION_SENDTO, Uri.parse("mailto:${Uri.encode(email)}")))
+        }.onFailure {
+            Toast.makeText(this, "메일 앱을 열 수 없습니다", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private companion object {
+        /** 메인 검색 결과 카드에 펼쳐 보여 줄 담당 매뉴얼 수 */
+        const val MAX_MANUAL_ROWS = 3
     }
 }

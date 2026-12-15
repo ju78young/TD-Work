@@ -76,10 +76,7 @@ class LogDb private constructor(context: Context) :
 
     fun list(query: String, category: String): List<LogEntry> {
         val (where, args) = SearchQuery.where(query, category)
-        val sql = "$BASE_SELECT WHERE $where ORDER BY e.is_builtin ASC, " +
-            "CASE WHEN e.is_builtin = 0 THEN e.log_date ELSE '' END DESC, " +
-            "CASE WHEN e.is_builtin = 1 THEN e.sort_order ELSE 0 END ASC, " +
-            "e.updated_at DESC"
+        val sql = "$BASE_SELECT WHERE $where ORDER BY $ENTRY_ORDER"
         val out = ArrayList<LogEntry>()
         readableDatabase.rawQuery(sql, args).use { c ->
             while (c.moveToNext()) out += readEntry(c)
@@ -109,6 +106,57 @@ class LogDb private constructor(context: Context) :
             "SELECT id, name, organization, title, phone, email, memo, photo_path, updated_at FROM contacts WHERE id = ?",
             arrayOf(id.toString())
         ).use { c -> return if (c.moveToFirst()) readContact(c) else null }
+    }
+
+    /**
+     * 명함 검색 — 공백으로 나눈 낱말이 이름·소속·직책·전화·이메일·메모 중 어느 칸에든
+     * 모두 들어 있는 명함을 돌려준다(이름 일부만 처도 찾힌다).
+     * 빈 검색어면 전체 명함을 이름 순으로 돌려준다.
+     */
+    fun searchContacts(query: String): List<ContactPerson> {
+        val (where, args) = SearchQuery.contactWhere(query)
+        val out = ArrayList<ContactPerson>()
+        readableDatabase.rawQuery(
+            "SELECT id, name, organization, title, phone, email, memo, photo_path, updated_at " +
+                "FROM contacts c WHERE $where ORDER BY name COLLATE NOCASE, organization COLLATE NOCASE, id",
+            args
+        ).use { c -> while (c.moveToNext()) out += readContact(c) }
+        return out
+    }
+
+    /** 명함 한 장이 붙어 있는 매뉴얼 목록(최근 날짜 순). 없으면 빈 목록. */
+    fun entriesForContact(contactId: Long): List<LogEntry> {
+        if (contactId <= 0L) return emptyList()
+        val out = ArrayList<LogEntry>()
+        readableDatabase.rawQuery(
+            "$BASE_SELECT WHERE e.contact_id = ? ORDER BY $ENTRY_ORDER",
+            arrayOf(contactId.toString())
+        ).use { c -> while (c.moveToNext()) out += readEntry(c) }
+        return out
+    }
+
+    /** 명함 id 별로 붙어 있는 매뉴얼을 한 번에 읽어 온다(목록·검색 화면에서 쓴다). */
+    fun entriesByContact(): Map<Long, List<LogEntry>> {
+        val out = LinkedHashMap<Long, MutableList<LogEntry>>()
+        readableDatabase.rawQuery(
+            "$BASE_SELECT WHERE e.contact_id > 0 ORDER BY $ENTRY_ORDER",
+            null
+        ).use { c ->
+            while (c.moveToNext()) {
+                val entry = readEntry(c)
+                out.getOrPut(entry.contactId) { ArrayList() } += entry
+            }
+        }
+        return out.mapValues { it.value.toList() }
+    }
+
+    /**
+     * 검색어에 맞는 명함과, 명함마다 붙은 담당 매뉴얼을 함께 돌려준다.
+     * 매뉴얼에 연결되지 않은 명함도 결과에 포함된다(manuals 가 빈 목록).
+     */
+    fun searchContactHits(query: String): List<ContactHit> {
+        val manuals = entriesByContact()
+        return searchContacts(query).map { ContactHit(it, manuals[it.id] ?: emptyList()) }
     }
 
     fun contactForEntry(entryId: Long): ContactPerson? = get(entryId)?.let { contact(it.contactId) }
@@ -471,6 +519,12 @@ class LogDb private constructor(context: Context) :
         const val BASE_SELECT = "SELECT e.id, e.title, e.category, e.log_date, e.symptom, e.cause, " +
             "e.action, e.memo, e.keywords, e.page_no, e.is_builtin, e.sort_order, e.updated_at, " +
             "(SELECT COUNT(*) FROM photos p WHERE p.entry_id = e.id) AS photo_count, e.contact_id FROM entries e"
+
+        /** 매뉴얼 목록 순서 — 내 매뉴얼을 날짜 내림차순으로, 기본 자료는 PDF 쪽 순서로 */
+        const val ENTRY_ORDER = "e.is_builtin ASC, " +
+            "CASE WHEN e.is_builtin = 0 THEN e.log_date ELSE '' END DESC, " +
+            "CASE WHEN e.is_builtin = 1 THEN e.sort_order ELSE 0 END ASC, " +
+            "e.updated_at DESC"
 
         @Volatile
         private var instance: LogDb? = null

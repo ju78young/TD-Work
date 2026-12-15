@@ -20,6 +20,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.FileProvider
 import com.ju78young.tdworklog.data.ContactPerson
 import com.ju78young.tdworklog.data.LogDb
+import com.ju78young.tdworklog.data.LogEntry
 import com.ju78young.tdworklog.ocr.BusinessCardParser
 import com.ju78young.tdworklog.ocr.CardOcr
 import com.ju78young.tdworklog.ocr.ParsedCard
@@ -39,6 +40,11 @@ class ContactsActivity : ComponentActivity() {
     private lateinit var db: LogDb
     private lateinit var listBox: LinearLayout
     private lateinit var empty: TextView
+    private lateinit var countLabel: TextView
+    private lateinit var searchInput: EditText
+
+    /** 명함 검색어. 비어 있으면 전체 명함을 보여 준다. */
+    private var contactQuery: String = ""
 
     /** 사진을 고른 뒤 어디에 쓸지 — 폼에 붙이기 / 명함 읽어 새 담당자 만들기 */
     private enum class PhotoPurpose { FORM, OCR_ADD }
@@ -112,6 +118,39 @@ class ContactsActivity : ComponentActivity() {
         })
         column.addView(bar)
 
+        // 검색창 — 입력하는 즉시 아래 명함 목록을 걸러 낸다(이름 일부만 처도 찾힌다)
+        val searchWrap = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(16), dp(4), dp(16), dp(2))
+        }
+        searchInput = EditText(this).apply {
+            hint = "이름·소속·직책·전화·이메일·메모 검색"
+            contentDescription = "명함 검색"
+            setSingleLine(true)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+            setTextColor(Ui.TEXT)
+            setHintTextColor(Ui.HINT)
+            background = Ui.round(Ui.CARD, dpf(12), Ui.LINE, dp(1))
+            minHeight = dp(56)
+            setPadding(dp(16), dp(12), dp(16), dp(12))
+            imeOptions = android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH
+            addTextChangedListener(object : android.text.TextWatcher {
+                override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+                override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+                override fun afterTextChanged(s: android.text.Editable?) {
+                    contactQuery = s?.toString() ?: ""
+                    if (::listBox.isInitialized) render()
+                }
+            })
+        }
+        searchWrap.addView(searchInput, LinearLayout.LayoutParams(Ui.MATCH, Ui.WRAP))
+        countLabel = Ui.text(this, "", 13f, Ui.SUB, true).apply {
+            letterSpacing = 0.03f
+            setPadding(dp(2), dp(8), dp(2), dp(6))
+        }
+        searchWrap.addView(countLabel, LinearLayout.LayoutParams(Ui.MATCH, Ui.WRAP))
+        column.addView(searchWrap)
+
         val scroll = ScrollView(this)
         val body = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -151,18 +190,33 @@ class ContactsActivity : ComponentActivity() {
     }
 
     private fun render() {
-        val contacts = db.contacts()
+        val byContact = db.entriesByContact()
+        val contacts = db.searchContacts(contactQuery)
+        val searching = contactQuery.isNotBlank()
+        val total = if (searching) db.searchContacts("").size else contacts.size
+
+        countLabel.text = if (searching) {
+            "「${contactQuery.trim()}」 검색 ${contacts.size}건 · 전체 명함 ${total}건"
+        } else {
+            "명함 ${contacts.size}건"
+        }
+
         empty.visibility = if (contacts.isEmpty()) View.VISIBLE else View.GONE
+        empty.text = when {
+            !searching -> "아직 명함이 없습니다.\n위쪽 「＋ 명함 추가」나 「명함 사진으로 추가」로 첫 명함을 만들어 보세요."
+            total == 0 -> "아직 명함이 없습니다.\n위쪽 「＋ 명함 추가」나 「명함 사진으로 추가」로 첫 명함을 만들어 보세요."
+            else -> "「${contactQuery.trim()}」에 맞는 명함이 없습니다.\n이름·소속·전화번호 일부만 넣어도 찾을 수 있습니다."
+        }
         listBox.removeAllViews()
         contacts.forEach { contact ->
             listBox.addView(
-                contactCard(contact),
+                contactCard(contact, byContact[contact.id] ?: emptyList()),
                 LinearLayout.LayoutParams(Ui.MATCH, Ui.WRAP).apply { bottomMargin = dp(12) }
             )
         }
     }
 
-    private fun contactCard(contact: ContactPerson): View {
+    private fun contactCard(contact: ContactPerson, manuals: List<LogEntry>): View {
         val card = Ui.card(this)
         card.setPadding(dp(16), dp(16), dp(16), dp(12))
 
@@ -205,6 +259,9 @@ class ContactsActivity : ComponentActivity() {
             )
         }
 
+        // 이 명함이 붙어 있는 매뉴얼(담당 장비) — 이름만 검색해도 어느 장비 담당인지 보이게 한다
+        addManuals(card, manuals)
+
         // 두 줄로 나눠 버튼 글씨가 잘리지 않게 한다
         val actions = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -235,8 +292,56 @@ class ContactsActivity : ComponentActivity() {
         return card
     }
 
-    /** 명함 사진 작은 그림. 누르면 크게 본다. */
-    private fun photoThumb(path: String, widthPx: Int, heightPx: Int, description: String): ImageView =
+    /** 담당 매뉴얼 목록 — 누르면 그 매뉴얼로 간다. */
+    private fun addManuals(card: LinearLayout, manuals: List<LogEntry>) {
+        if (manuals.isEmpty()) return
+        card.addView(
+            Ui.label(this, "담당 매뉴얼 ${manuals.size}건"),
+            LinearLayout.LayoutParams(Ui.MATCH, Ui.WRAP).apply { topMargin = dp(14) }
+        )
+        manuals.take(MAX_MANUALS).forEach { entry ->
+            card.addView(manualRow(entry), LinearLayout.LayoutParams(Ui.MATCH, Ui.WRAP).apply { topMargin = dp(6) })
+        }
+        if (manuals.size > MAX_MANUALS) {
+            val rest = Ui.text(this, "외 ${manuals.size - MAX_MANUALS}건", 13f, Ui.SUB)
+            rest.setPadding(dp(2), dp(8), 0, 0)
+            card.addView(rest)
+        }
+    }
+
+    private fun manualRow(entry: LogEntry): View {
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            background = Ui.round(Ui.alpha(Ui.ACCENT, 0.08f), dpf(10))
+            setPadding(dp(12), dp(12), dp(12), dp(12))
+            minimumHeight = dp(48)
+            isClickable = true
+            isFocusable = true
+            contentDescription = "매뉴얼 ${entry.title} 열기"
+            setOnClickListener {
+                startActivity(
+                    Intent(this@ContactsActivity, DetailActivity::class.java)
+                        .putExtra(DetailActivity.EXTRA_ID, entry.id)
+                )
+            }
+        }
+        row.addView(
+            Ui.text(this, entry.title, 14f, Ui.ACCENT, true).apply {
+                maxLines = 2
+                setLineSpacing(dp(2).toFloat(), 1f)
+            },
+            LinearLayout.LayoutParams(0, Ui.WRAP, 1f)
+        )
+        val category = if (entry.category.isNotBlank()) entry.category else "매뉴얼"
+        row.addView(
+            Ui.text(this, "$category ›", 12f, Ui.ACCENT, true),
+            LinearLayout.LayoutParams(Ui.WRAP, Ui.WRAP).apply { leftMargin = dp(8) }
+        )
+        return row
+    }
+
+    /** 명함 사진 작은 그림. 누르면 크게 본다. */    private fun photoThumb(path: String, widthPx: Int, heightPx: Int, description: String): ImageView =
         ImageView(this).apply {
             scaleType = ImageView.ScaleType.CENTER_CROP
             background = Ui.round(Ui.alpha(Ui.ACCENT, 0.08f), dpf(8), Ui.LINE, dp(1))
@@ -586,5 +691,10 @@ class ContactsActivity : ComponentActivity() {
         }.onFailure {
             Toast.makeText(this, "메일 앱을 열 수 없습니다", Toast.LENGTH_SHORT).show()
         }
+    }
+
+    private companion object {
+        /** 명함 카드에 펼쳐 보여 줄 매뉴얼 수(그 이상은 「외 N건」) */
+        const val MAX_MANUALS = 5
     }
 }

@@ -65,6 +65,26 @@ data class ContactPerson(
             memo.trim() == other.memo.trim()
 }
 
+/**
+ * 검색 결과로 보여 줄 명함 한 건과, 이 명함이 붙어 있는 매뉴얼 목록.
+ * 이름만 검색해도 어느 장비(매뉴얼) 담당인지 한눈에 보이도록 manuals 를 함께 들고 다닌다.
+ * 매뉴얼이 하나도 없으면 빈 목록이다(연결되지 않은 명함도 검색 결과에 나온다).
+ */
+data class ContactHit(
+    val contact: ContactPerson = ContactPerson(),
+    val manuals: List<LogEntry> = emptyList()
+) {
+    fun manualTitles(): List<String> = manuals.map { it.title }.filter { it.isNotBlank() }
+
+    /** 카드에 한 줄로 넣을 요약 — "스위처 점검 외 2건" */
+    fun manualSummary(): String {
+        val titles = manualTitles()
+        if (titles.isEmpty()) return ""
+        val first = titles.first()
+        return if (titles.size == 1) first else "$first 외 ${titles.size - 1}건"
+    }
+}
+
 /** 사진 한 장. isAsset=true 이면 앱에 기본 탑재된 assets/seed/ 안의 파일이다. */
 data class LogPhoto(
     val id: Long = 0L,

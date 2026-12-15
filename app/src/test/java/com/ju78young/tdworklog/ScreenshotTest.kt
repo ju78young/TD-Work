@@ -156,6 +156,30 @@ class ScreenshotTest {
         return null
     }
 
+    private fun findEdit(root: View, description: String): android.widget.EditText? {
+        if (root is android.widget.EditText && root.contentDescription?.toString() == description) return root
+        if (root is android.view.ViewGroup) {
+            for (i in 0 until root.childCount) findEdit(root.getChildAt(i), description)?.let { return it }
+        }
+        return null
+    }
+
+    /** v1.1.6 — 메인 검색창에 이름을 넣었을 때와 명함 화면 검색창을 그린다 */
+    @Test
+    fun `명함 검색 화면을 그린다`() {
+        seed()
+
+        val main = Robolectric.buildActivity(MainActivity::class.java).setup().get()
+        findEdit(main.window.decorView, "업무메뉴얼 검색")!!.setText("홍길동")
+        shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(400))
+        capture(main, "main_search")
+
+        val contacts = Robolectric.buildActivity(ContactsActivity::class.java).setup().get()
+        findEdit(contacts.window.decorView, "명함 검색")!!.setText("홍")
+        shadowOf(Looper.getMainLooper()).idle()
+        capture(contacts, "contacts_search")
+    }
+
     @Test
     fun `메인·상세·명함·설정 화면을 그린다`() {
         seed()
