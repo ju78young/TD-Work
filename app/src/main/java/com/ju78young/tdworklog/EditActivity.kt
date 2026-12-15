@@ -2,6 +2,7 @@ package com.ju78young.tdworklog
 
 import android.app.DatePickerDialog
 import android.app.AlertDialog
+import android.content.Context
 import android.content.Intent
 import android.graphics.Color
 import android.graphics.Typeface
@@ -93,6 +94,9 @@ class EditActivity : ComponentActivity() {
     private var contactId: Long = 0L
     private lateinit var blocksBox: LinearLayout
     private lateinit var busy: TextView
+
+    /** 열려 있는 명함 고르기 창 — 카드를 골랐을 때 이 창만 닫는다 */
+    private var pickDialog: AlertDialog? = null
 
     private var category = "트러블슈팅"
     private val chips = HashMap<String, TextView>()
@@ -340,36 +344,234 @@ class EditActivity : ComponentActivity() {
         contactTv.setTextColor(Ui.TEXT)
     }
 
+    /**
+     * 명함 고르기 — 「명함」 화면처럼 사진·이름·소속·직책·연락처·메모가 또렷한 카드로 구분되고,
+     * 위 검색창에 한 글자씩 넣을 때마다 목록이 바로 걸러지는 선택 창.
+     * 카드를 누르면 그 명함이 이 매뉴얼의 담당자로 붙고 창이 닫힌다.
+     */
     private fun pickContact() {
-        val contacts = db.contacts()
-        val labels = ArrayList<String>()
-        labels += "명함 없음"
-        contacts.forEach { contact ->
-            val detail = listOf(contact.affiliationLabel(), contact.contactLabel())
-                .filter { it.isNotBlank() }.joinToString(" · ")
-            labels += if (detail.isBlank()) contact.name else "${contact.name} · $detail"
+        val content = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(16), dp(2), dp(16), dp(2))
         }
-        labels += "명함 관리 · 추가"
-        AlertDialog.Builder(this, android.R.style.Theme_Material_Light_Dialog_Alert)
-            .setTitle("명함 고르기")
-            .setItems(labels.toTypedArray()) { _, which ->
-                when {
-                    which == 0 -> {
-                        contactId = 0L
-                        renderContact()
-                    }
-                    which == labels.lastIndex -> {
-                        startActivity(Intent(this, ContactsActivity::class.java))
-                    }
-                    else -> {
-                        contactId = contacts[which - 1].id
-                        renderContact()
-                    }
-                }
+
+        // 검색창 — 이름·소속·직책·전화·메모 어느 칸이든 한 글자만 넣어도 걸러진다
+        val search = EditText(this).apply {
+            hint = "이름·소속·직책·전화·메모 검색"
+            contentDescription = "명함 선택 검색"
+            setSingleLine(true)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+            setTextColor(Ui.TEXT)
+            setHintTextColor(Ui.HINT)
+            background = Ui.round(Ui.CARD, dpf(12), Ui.LINE, dp(1))
+            minHeight = dp(56)
+            setPadding(dp(16), dp(12), dp(16), dp(12))
+            imeOptions = android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH
+        }
+        content.addView(search, LinearLayout.LayoutParams(Ui.MATCH, Ui.WRAP))
+
+        val countTv = Ui.text(this, "", 13f, Ui.SUB, true).apply {
+            letterSpacing = 0.03f
+            setPadding(dp(2), dp(8), dp(2), dp(6))
+        }
+        content.addView(countTv, LinearLayout.LayoutParams(Ui.MATCH, Ui.WRAP))
+
+        // 「명함 없음」 — 목록 맨 위에 고정해 스크롤하지 않고도 바로 고를 수 있게 한다
+        content.addView(
+            pickCard(
+                title = "명함 없음",
+                detail = "담당자를 비웁니다",
+                lines = emptyList(),
+                memo = "",
+                photoPath = "",
+                selected = contactId <= 0L,
+                description = "명함 없음 선택"
+            ) {
+                contactId = 0L
+                renderContact()
+                pickDialog?.dismiss()
+            },
+            LinearLayout.LayoutParams(Ui.MATCH, Ui.WRAP).apply { bottomMargin = dp(10) }
+        )
+
+        val listBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val empty = Ui.text(
+            this,
+            "맞는 명함이 없습니다.\n이름·소속·전화번호 일부만 넣어도 찾을 수 있습니다.",
+            14f,
+            Ui.SUB
+        ).apply {
+            gravity = Gravity.CENTER
+            setLineSpacing(dp(4).toFloat(), 1f)
+            setPadding(dp(16), dp(24), dp(16), dp(24))
+        }
+        listBox.addView(empty, LinearLayout.LayoutParams(Ui.MATCH, Ui.WRAP))
+
+        // 다이얼로그 안 ScrollView 는 높이를 정해 주지 않으면 내용만큼 커져 창이 화면 밖으로 나간다.
+        // 명함이 적으면 창이 그만큼 작아지고, 많으면 화면 높이의 절반까지만 커져 안에서 굴러간다.
+        val screenPx = resources.displayMetrics.heightPixels
+        val maxListHeight = (screenPx * 0.50f).toInt()
+            .coerceAtMost(screenPx - dp(320))
+            .coerceAtLeast(dp(160))
+        val scroll = MaxHeightScrollView(this, maxListHeight).apply {
+            // 읽어 주기(TalkBack)를 막지 않도록 설명 대신 꼬리표만 달아 둔다(테스트에서도 찾는다)
+            tag = "명함 목록"
+            addView(listBox, FrameLayout.LayoutParams(Ui.MATCH, Ui.WRAP))
+        }
+        content.addView(scroll, LinearLayout.LayoutParams(Ui.MATCH, Ui.WRAP))
+
+        content.addView(
+            Ui.tintBtn(this, "＋ 명함 관리 · 추가", Ui.ACCENT, sizeSp = 15f) {
+                pickDialog?.dismiss()
+                startActivity(Intent(this, ContactsActivity::class.java))
+            },
+            LinearLayout.LayoutParams(Ui.MATCH, Ui.WRAP).apply { topMargin = dp(10) }
+        )
+
+        fun renderList() {
+            val query = search.text.toString()
+            val contacts = db.searchContacts(query)
+            val total = db.searchContacts("").size
+            countTv.text = if (query.isBlank()) {
+                "명함 ${total}건"
+            } else {
+                "「${query.trim()}」 검색 ${contacts.size}건 · 전체 명함 ${total}건"
             }
-            .setNegativeButton("취소", null)
-            .show()
+            empty.visibility = if (contacts.isEmpty()) View.VISIBLE else View.GONE
+            while (listBox.childCount > 1) listBox.removeViewAt(1)
+            contacts.forEach { contact ->
+                val lines = ArrayList<Pair<String, String>>()
+                if (contact.phone.isNotBlank()) lines += "전화" to contact.phone
+                if (contact.email.isNotBlank()) lines += "이메일" to contact.email
+                listBox.addView(
+                    pickCard(
+                        title = contact.name,
+                        detail = contact.affiliationLabel(),
+                        lines = lines,
+                        memo = contact.memo,
+                        photoPath = contact.photoPath,
+                        selected = contact.id == contactId,
+                        description = "명함 ${contact.name} 선택"
+                    ) {
+                        contactId = contact.id
+                        renderContact()
+                        pickDialog?.dismiss()
+                    },
+                    LinearLayout.LayoutParams(Ui.MATCH, Ui.WRAP).apply { topMargin = dp(10) }
+                )
+            }
+        }
+
+        search.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+            override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+            override fun afterTextChanged(s: Editable?) = renderList()
+        })
+        renderList()
+
+        val dialog = AlertDialog.Builder(this, android.R.style.Theme_Material_Light_Dialog_Alert)
+            .setTitle("명함 고르기")
+            .setView(content)
+            .setNegativeButton("닫기", null)
+            .create()
+        pickDialog = dialog
+        dialog.setOnDismissListener { if (pickDialog === dialog) pickDialog = null }
+        dialog.setOnShowListener {
+            // 검색창이 먼저 잡히면 키보드가 올라와 목록을 가린다 — 키보드는 검색창을 눌렀을 때만 띄운다
+            dialog.window?.setSoftInputMode(
+                android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN
+            )
+        }
+        dialog.show()
     }
+
+    /**
+     * 명함 고르기 창의 카드 한 장.
+     * 사진 썸네일 + 이름(크게·굵게) + 소속·직책 + 전화·이메일 + 메모를 줄을 나눠 보여 주고,
+     * 지금 붙어 있는 명함이면 「선택됨」 배지와 파란 테두리로 표시한다.
+     */
+    private fun pickCard(
+        title: String,
+        detail: String,
+        lines: List<Pair<String, String>>,
+        memo: String,
+        photoPath: String,
+        selected: Boolean,
+        description: String,
+        onClick: () -> Unit
+    ): View {
+        val card = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = if (selected) {
+                Ui.round(Ui.alpha(Ui.ACCENT, 0.07f), dpf(14), Ui.ACCENT, dp(2))
+            } else {
+                Ui.round(Ui.CARD, dpf(14), Ui.LINE, dp(1))
+            }
+            setPadding(dp(14), dp(14), dp(14), dp(14))
+            isClickable = true
+            isFocusable = true
+            contentDescription = description
+            setOnClickListener { onClick() }
+        }
+
+        val head = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        if (photoPath.isNotBlank()) {
+            head.addView(
+                pickPhotoThumb(photoPath, dp(68), dp(46), "${title} 명함 사진"),
+                LinearLayout.LayoutParams(dp(68), dp(46)).apply { rightMargin = dp(12) }
+            )
+        }
+        val titleBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        titleBox.addView(Ui.text(this, title, 18f, Ui.TEXT, true))
+        if (detail.isNotBlank()) {
+            titleBox.addView(
+                Ui.text(this, detail, 14f, Ui.SUB, true),
+                LinearLayout.LayoutParams(Ui.WRAP, Ui.WRAP).apply { topMargin = dp(5) }
+            )
+        }
+        head.addView(titleBox, LinearLayout.LayoutParams(0, Ui.WRAP, 1f))
+        if (selected) {
+            head.addView(
+                Ui.pill(this, "선택됨", Ui.ACCENT),
+                LinearLayout.LayoutParams(Ui.WRAP, Ui.WRAP).apply { leftMargin = dp(8) }
+            )
+        }
+        card.addView(head, LinearLayout.LayoutParams(Ui.MATCH, Ui.WRAP))
+
+        for ((label, value) in lines) {
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+            }
+            row.addView(Ui.text(this, label, 13f, Ui.SUB, true), LinearLayout.LayoutParams(dp(52), Ui.WRAP))
+            row.addView(Ui.text(this, value, 15f, Ui.TEXT), LinearLayout.LayoutParams(0, Ui.WRAP, 1f))
+            card.addView(row, LinearLayout.LayoutParams(Ui.MATCH, Ui.WRAP).apply { topMargin = dp(9) })
+        }
+        if (memo.isNotBlank()) {
+            card.addView(
+                Ui.text(this, memo, 13f, Ui.SUB).apply { setLineSpacing(dp(3).toFloat(), 1f) },
+                LinearLayout.LayoutParams(Ui.MATCH, Ui.WRAP).apply { topMargin = dp(10) }
+            )
+        }
+        return card
+    }
+
+    /** 명함 사진 작은 그림 */
+    private fun pickPhotoThumb(path: String, widthPx: Int, heightPx: Int, description: String): ImageView =
+        ImageView(this).apply {
+            scaleType = ImageView.ScaleType.CENTER_CROP
+            background = Ui.round(Ui.alpha(Ui.ACCENT, 0.08f), dpf(8), Ui.LINE, dp(1))
+            contentDescription = description
+            minimumWidth = widthPx
+            minimumHeight = heightPx
+            Thread {
+                val bmp = ImageStore.loadBitmap(this@EditActivity, false, path, 600)
+                runOnUiThread { if (bmp != null) setImageBitmap(bmp) }
+            }.start()
+        }
 
     // ------------------------------------------------------------------ 기존 값
 
@@ -862,5 +1064,18 @@ class EditActivity : ComponentActivity() {
 
     override fun onBackPressed() {
         askCancel()
+    }
+}
+
+/**
+ * 내용 높이만큼만 커지되 [maxHeightPx] 를 넘으면 그 안에서 굴러가는 스크롤 상자.
+ * 명함 고르기 창이 명함이 적을 때는 작게, 많을 때는 화면 절반까지 커지게 한다.
+ */
+private class MaxHeightScrollView(context: Context, private val maxHeightPx: Int) : ScrollView(context) {
+    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+        super.onMeasure(
+            widthMeasureSpec,
+            MeasureSpec.makeMeasureSpec(maxHeightPx, MeasureSpec.AT_MOST)
+        )
     }
 }
