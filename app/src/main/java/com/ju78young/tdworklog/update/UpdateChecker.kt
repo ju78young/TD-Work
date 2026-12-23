@@ -124,26 +124,49 @@ object UpdateChecker {
         }
     }
 
-    /** APK 내려받기. onProgress(percent, 받은바이트) */
-    fun download(url: String, dest: File, onProgress: (Int, Long) -> Unit): Boolean {
+    /** APK 내려받기 결과 — 실패하면 사람이 읽을 수 있는 이유를 담는다 */
+    sealed class DownloadOutcome {
+        object Ok : DownloadOutcome()
+        data class Failed(val reason: String) : DownloadOutcome()
+    }
+
+    /**
+     * APK 내려받기. onProgress(percent, 받은바이트)
+     * - 중간에 연결이 끊기거나 받은 크기가 서버가 알린 크기와 다르면 실패로 보고, 받다 만 파일을 지운다
+     * - shouldCancel() 이 true 가 되면 멈추고 받다 만 파일을 지운다
+     */
+    fun download(
+        url: String,
+        dest: File,
+        onProgress: (Int, Long) -> Unit,
+        shouldCancel: () -> Boolean = { false }
+    ): DownloadOutcome {
+        var conn: HttpURLConnection? = null
         return try {
-            val conn = URL(url).openConnection() as HttpURLConnection
-            conn.connectTimeout = 20_000
-            conn.readTimeout = 120_000
-            conn.instanceFollowRedirects = true
-            conn.setRequestProperty("User-Agent", "TD-WorkLog")
-            val code = conn.responseCode
-            if (code !in 200..299) return false
-            val total = conn.contentLengthLong
+            val c = URL(url).openConnection() as HttpURLConnection
+            conn = c
+            c.connectTimeout = 20_000
+            c.readTimeout = 60_000
+            c.instanceFollowRedirects = true
+            c.setRequestProperty("User-Agent", "TD-WorkLog")
+            val code = c.responseCode
+            if (code !in 200..299) {
+                dest.delete()
+                return DownloadOutcome.Failed("서버가 파일을 보내 주지 않았습니다 (HTTP $code)")
+            }
+            val total = c.contentLengthLong
             dest.parentFile?.mkdirs()
             var read = 0L
-            conn.inputStream.use { input ->
+            var cancelled = false
+            c.inputStream.use { input ->
                 dest.outputStream().use { out ->
                     val buf = ByteArray(64 * 1024)
                     var lastPercent = -1
                     while (true) {
+                        if (shouldCancel()) { cancelled = true; break }
                         val n = input.read(buf)
-                        if (n <= 0) break
+                        if (n < 0) break
+                        if (n == 0) continue
                         out.write(buf, 0, n)
                         read += n
                         if (total > 0) {
@@ -158,10 +181,26 @@ object UpdateChecker {
                     }
                 }
             }
-            conn.disconnect()
-            dest.length() > 0
+            c.disconnect()
+            when {
+                cancelled -> {
+                    dest.delete()
+                    DownloadOutcome.Failed("내려받기를 취소했습니다")
+                }
+                read <= 0L -> {
+                    dest.delete()
+                    DownloadOutcome.Failed("빈 파일을 받았습니다")
+                }
+                total > 0 && read != total -> {
+                    dest.delete()
+                    DownloadOutcome.Failed("내려받는 중 연결이 끊겼습니다 (${read} / ${total} 바이트) — 다시 시도해 주세요")
+                }
+                else -> DownloadOutcome.Ok
+            }
         } catch (t: Throwable) {
-            false
+            runCatching { conn?.disconnect() }
+            dest.delete()
+            DownloadOutcome.Failed("내려받는 중 연결이 끊겼습니다 (${t.message ?: t.javaClass.simpleName}) — 다시 시도해 주세요")
         }
     }
 }
