@@ -28,6 +28,8 @@ import com.ju78young.tdworklog.data.Categories
 import com.ju78young.tdworklog.data.ContactHit
 import com.ju78young.tdworklog.data.LogDb
 import com.ju78young.tdworklog.data.LogEntry
+import com.ju78young.tdworklog.data.SearchMatch
+import com.ju78young.tdworklog.ui.Highlight
 import com.ju78young.tdworklog.ui.Ui
 import com.ju78young.tdworklog.ui.dp
 import com.ju78young.tdworklog.ui.dpf
@@ -47,6 +49,12 @@ class MainActivity : ComponentActivity() {
 
     private var query: String = ""
     private var category: String = Categories.ALL
+
+    /** 검색 결과 정렬 — 관련도순(기본) ↔ 최신순 */
+    private var sortByRelevance = true
+    private lateinit var searchMetaRow: LinearLayout
+    private lateinit var metaInfo: TextView
+    private lateinit var sortBtn: TextView
 
     private val handler = Handler(Looper.getMainLooper())
     private val reloadRunnable = Runnable { reload() }
@@ -182,6 +190,22 @@ class MainActivity : ComponentActivity() {
         chipScroll.addView(chipRow)
         column.addView(chipScroll, LinearLayout.LayoutParams(Ui.MATCH, Ui.WRAP))
 
+        // 검색 중일 때만 보이는 줄 — 걸린 건수와 정렬 바꾸기(관련도순 ↔ 최신순)
+        searchMetaRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(16), 0, dp(16), dp(6))
+            visibility = View.GONE
+        }
+        metaInfo = Ui.text(this, "", 13f, Ui.SUB, true)
+        searchMetaRow.addView(metaInfo, LinearLayout.LayoutParams(0, Ui.WRAP, 1f))
+        sortBtn = Ui.outlineBtn(this, "정렬: 관련도순", Ui.ACCENT, sizeSp = 13f, minHeightDp = 40, padH = 12) {
+            sortByRelevance = !sortByRelevance
+            reload()
+        }
+        searchMetaRow.addView(sortBtn, LinearLayout.LayoutParams(Ui.WRAP, Ui.WRAP))
+        column.addView(searchMetaRow, LinearLayout.LayoutParams(Ui.MATCH, Ui.WRAP))
+
         // 목록
         val listAdapter = LogAdapter()
         listView = ListView(this).apply {
@@ -194,7 +218,7 @@ class MainActivity : ComponentActivity() {
             setOnItemClickListener { _, _, position, _ ->
                 val row = listAdapter.rows.getOrNull(position)
                 if (row is Row.Item) openDetail(row.entry.id)
-                if (row is Row.Contact) openContacts()
+                if (row is Row.Contact) openContacts(row.hit.contact.id)
             }
         }
         adapter = listAdapter
@@ -254,16 +278,26 @@ class MainActivity : ComponentActivity() {
         val searching = query.isNotBlank()
         val hits = if (searching) db.searchContactHits(query) else emptyList()
 
+        // 검색 중이면 일지마다 어디에 걸렸는지(구분·요약·관련도)를 계산한다
+        val infos = HashMap<Long, SearchMatch.Info>()
+        if (searching) {
+            for (e in all) {
+                infos[e.id] = SearchMatch.info(e, db.photos(e.id), db.tables(e.id), db.contact(e.contactId), query)
+            }
+        }
+        val orderedMine = if (searching && sortByRelevance) SearchMatch.sortByRelevance(mine, infos) else mine
+        val orderedBuiltin = if (searching && sortByRelevance) SearchMatch.sortByRelevance(builtin, infos) else builtin
+
         // 검색어가 있으면 분류 칩과 상관없이 명함도 함께 보여 준다
         val chipFiltered = category != Categories.ALL
         val rows = ArrayList<Row>()
-        if (mine.isNotEmpty()) {
-            rows += Row.Header(if (searching || chipFiltered) "내 매뉴얼 · 검색 ${mine.size}건" else "내 매뉴얼 ${mine.size}건")
-            mine.forEach { rows += Row.Item(it) }
+        if (orderedMine.isNotEmpty()) {
+            rows += Row.Header(if (searching || chipFiltered) "내 매뉴얼 · 검색 ${orderedMine.size}건" else "내 매뉴얼 ${orderedMine.size}건")
+            orderedMine.forEach { rows += Row.Item(it, infos[it.id]) }
         }
-        if (builtin.isNotEmpty()) {
-            rows += Row.Header(if (searching || chipFiltered) "기본 자료 · 검색 ${builtin.size}건" else "기본 자료 · PDF ${builtin.size}쪽")
-            builtin.forEach { rows += Row.Item(it) }
+        if (orderedBuiltin.isNotEmpty()) {
+            rows += Row.Header(if (searching || chipFiltered) "기본 자료 · 검색 ${orderedBuiltin.size}건" else "기본 자료 · PDF ${orderedBuiltin.size}쪽")
+            orderedBuiltin.forEach { rows += Row.Item(it, infos[it.id]) }
         }
         if (hits.isNotEmpty()) {
             rows += Row.Header("명함 ${hits.size}건")
@@ -273,10 +307,17 @@ class MainActivity : ComponentActivity() {
         adapter.rows = rows
         adapter.notifyDataSetChanged()
 
-        emptyView.text = if (searching || chipFiltered) {
-            "검색 결과가 없습니다.\n다른 낱말로 찾아보세요."
-        } else {
-            "아직 내 매뉴얼이 없습니다.\n＋ 새 매뉴얼로 첫 기록을 남겨 보세요."
+        // 검색 결과 줄 — 건수와 정렬
+        searchMetaRow.visibility = if (searching) View.VISIBLE else View.GONE
+        if (searching) {
+            metaInfo.text = "검색 결과 매뉴얼 ${all.size}건" + (if (hits.isNotEmpty()) " · 명함 ${hits.size}건" else "")
+            sortBtn.text = if (sortByRelevance) "정렬: 관련도순" else "정렬: 최신순"
+        }
+
+        emptyView.text = when {
+            searching -> "「${query.trim()}」에 맞는 매뉴얼이나 명함이 없습니다.\n다른 낱말로 찾아보세요."
+            chipFiltered -> "$category 분류에 매뉴얼이 없습니다.\n다른 분류를 골라 보세요."
+            else -> "아직 내 매뉴얼이 없습니다.\n＋ 새 매뉴얼로 첫 기록을 남겨 보세요."
         }
         emptyView.visibility = if (rows.isEmpty()) View.VISIBLE else View.GONE
 
@@ -291,8 +332,10 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun openContacts() {
-        startActivity(Intent(this, ContactsActivity::class.java))
+    private fun openContacts(contactId: Long = 0L) {
+        val intent = Intent(this, ContactsActivity::class.java)
+        if (contactId > 0L) intent.putExtra(ContactsActivity.EXTRA_CONTACT_ID, contactId)
+        startActivity(intent)
     }
 
     private fun openDetail(id: Long) {
@@ -303,7 +346,7 @@ class MainActivity : ComponentActivity() {
 
     private sealed class Row {
         data class Header(val text: String) : Row()
-        data class Item(val entry: LogEntry) : Row()
+        data class Item(val entry: LogEntry, val info: SearchMatch.Info? = null) : Row()
         data class Contact(val hit: ContactHit) : Row()
     }
 
@@ -325,7 +368,7 @@ class MainActivity : ComponentActivity() {
         override fun getView(position: Int, convertView: View?, parent: ViewGroup?): View {
             return when (val row = rows[position]) {
                 is Row.Header -> headerView(row.text)
-                is Row.Item -> itemView(row.entry)
+                is Row.Item -> itemView(row.entry, row.info)
                 is Row.Contact -> contactView(row.hit)
             }
         }
@@ -337,7 +380,7 @@ class MainActivity : ComponentActivity() {
             return tv
         }
 
-        private fun itemView(entry: LogEntry): View {
+        private fun itemView(entry: LogEntry, info: SearchMatch.Info?): View {
             val holder = FrameLayout(this@MainActivity)
             val card = Ui.card(this@MainActivity)
             card.setPadding(dp(16), dp(16), dp(16), dp(16))
@@ -364,14 +407,28 @@ class MainActivity : ComponentActivity() {
             }
             card.addView(top, LinearLayout.LayoutParams(Ui.MATCH, Ui.WRAP))
 
-            val title = Ui.text(this@MainActivity, entry.title, 17f, Ui.TEXT, true).apply {
+            // 검색 중이면 무엇에 걸렸는지(매뉴얼·장비·모델명·증상·원인·조치·표·사진 설명·연락처)를 먼저 보여 준다
+            val searching = query.isNotBlank()
+            if (searching && info != null && info.kinds.isNotEmpty()) {
+                val kinds = Ui.text(
+                    this@MainActivity,
+                    "일치  ${info.kinds.joinToString(" · ")}",
+                    12f,
+                    Ui.ACCENT,
+                    true
+                )
+                kinds.contentDescription = "검색 일치 구분 ${info.kinds.joinToString(", ")}"
+                card.addView(kinds, LinearLayout.LayoutParams(Ui.MATCH, Ui.WRAP).apply { topMargin = dp(8) })
+            }
+
+            val title = Ui.text(this@MainActivity, Highlight.of(entry.title, query), 17f, Ui.TEXT, true).apply {
                 maxLines = 2
             }
             card.addView(title, LinearLayout.LayoutParams(Ui.MATCH, Ui.WRAP).apply { topMargin = dp(8) })
 
-            val preview = entry.preview()
+            val preview = if (searching) info?.snippet ?: entry.preview() else entry.preview()
             if (preview.isNotBlank()) {
-                val pv = Ui.text(this@MainActivity, preview, 14f, Ui.SUB).apply { maxLines = 2 }
+                val pv = Ui.text(this@MainActivity, Highlight.of(preview, query), 14f, Ui.SUB).apply { maxLines = 3 }
                 card.addView(pv, LinearLayout.LayoutParams(Ui.MATCH, Ui.WRAP).apply { topMargin = dp(5) })
             }
 
@@ -397,21 +454,35 @@ class MainActivity : ComponentActivity() {
                 gravity = Gravity.CENTER_VERTICAL
             }
             head.addView(
-                Ui.text(this@MainActivity, contact.name, 18f, Ui.TEXT, true),
+                Ui.text(this@MainActivity, Highlight.of(contact.name, query), 18f, Ui.TEXT, true),
                 LinearLayout.LayoutParams(0, Ui.WRAP, 1f)
             )
             head.addView(Ui.pill(this@MainActivity, "명함", Ui.ACCENT))
             card.addView(head, LinearLayout.LayoutParams(Ui.MATCH, Ui.WRAP))
 
+            if (query.isNotBlank()) {
+                val ck = SearchMatch.contactKinds(contact, query)
+                card.addView(
+                    Ui.text(
+                        this@MainActivity,
+                        if (ck.isEmpty()) "연락처 일치" else "연락처 일치  ${ck.joinToString(" · ")}",
+                        12f,
+                        Ui.ACCENT,
+                        true
+                    ),
+                    LinearLayout.LayoutParams(Ui.MATCH, Ui.WRAP).apply { topMargin = dp(6) }
+                )
+            }
+
             if (contact.affiliationLabel().isNotBlank()) {
                 card.addView(
-                    Ui.text(this@MainActivity, contact.affiliationLabel(), 14f, Ui.SUB, true),
+                    Ui.text(this@MainActivity, Highlight.of(contact.affiliationLabel(), query), 14f, Ui.SUB, true),
                     LinearLayout.LayoutParams(Ui.MATCH, Ui.WRAP).apply { topMargin = dp(6) }
                 )
             }
             if (contact.memo.isNotBlank()) {
                 card.addView(
-                    Ui.text(this@MainActivity, contact.memo, 14f, Ui.SUB).apply {
+                    Ui.text(this@MainActivity, Highlight.of(contact.memo, query), 14f, Ui.SUB).apply {
                         maxLines = 2
                         setLineSpacing(dp(3).toFloat(), 1f)
                     },
@@ -424,7 +495,7 @@ class MainActivity : ComponentActivity() {
             ).filter { it.isNotBlank() }
             contactLine.forEach { line ->
                 card.addView(
-                    Ui.text(this@MainActivity, line, 14f, Ui.TEXT).apply { setTextIsSelectable(true) },
+                    Ui.text(this@MainActivity, Highlight.of(line, query), 14f, Ui.TEXT).apply { setTextIsSelectable(true) },
                     LinearLayout.LayoutParams(Ui.MATCH, Ui.WRAP).apply { topMargin = dp(4) }
                 )
             }
@@ -473,7 +544,7 @@ class MainActivity : ComponentActivity() {
             }
 
             card.addView(
-                Ui.outlineBtn(this@MainActivity, "명함첩에서 보기", Ui.ACCENT, sizeSp = 15f) { openContacts() },
+                Ui.outlineBtn(this@MainActivity, "명함첩에서 보기", Ui.ACCENT, sizeSp = 15f) { openContacts(contact.id) },
                 LinearLayout.LayoutParams(Ui.MATCH, Ui.WRAP).apply { topMargin = dp(8) }
             )
 
@@ -496,7 +567,7 @@ class MainActivity : ComponentActivity() {
                 setOnClickListener { openDetail(entry.id) }
             }
             row.addView(
-                Ui.text(this@MainActivity, entry.title, 14f, Ui.ACCENT, true).apply {
+                Ui.text(this@MainActivity, Highlight.of(entry.title, query), 14f, Ui.ACCENT, true).apply {
                     maxLines = 2
                     setLineSpacing(dp(2).toFloat(), 1f)
                 },

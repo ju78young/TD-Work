@@ -21,9 +21,11 @@ import androidx.core.content.FileProvider
 import com.ju78young.tdworklog.data.ContactPerson
 import com.ju78young.tdworklog.data.LogDb
 import com.ju78young.tdworklog.data.LogEntry
+import com.ju78young.tdworklog.data.SearchMatch
 import com.ju78young.tdworklog.ocr.BusinessCardParser
 import com.ju78young.tdworklog.ocr.CardOcr
 import com.ju78young.tdworklog.ocr.ParsedCard
+import com.ju78young.tdworklog.ui.Highlight
 import com.ju78young.tdworklog.ui.Ui
 import com.ju78young.tdworklog.ui.dp
 import com.ju78young.tdworklog.ui.dpf
@@ -37,11 +39,24 @@ import java.io.File
  */
 class ContactsActivity : ComponentActivity() {
 
+    companion object {
+        /** 메인 검색 결과에서 「명함첩에서 보기」로 열었을 때 그 명함을 표시하고 그 자리로 굴러간다 */
+        const val EXTRA_CONTACT_ID = "contact_id"
+
+        /** 명함 카드에 펼쳐 보여 줄 매뉴얼 수(그 이상은 「외 N건」) */
+        const val MAX_MANUALS = 5
+    }
+
     private lateinit var db: LogDb
     private lateinit var listBox: LinearLayout
     private lateinit var empty: TextView
     private lateinit var countLabel: TextView
     private lateinit var searchInput: EditText
+    private lateinit var bodyScroll: ScrollView
+
+    /** 강조해 보여 줄 명함(메인 검색에서 누르고 들어온 경우) */
+    private var targetContactId: Long = 0L
+    private var scrolledToTarget = false
 
     /** 명함 검색어. 비어 있으면 전체 명함을 보여 준다. */
     private var contactQuery: String = ""
@@ -84,6 +99,7 @@ class ContactsActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         db = LogDb.get(this)
+        targetContactId = intent.getLongExtra(EXTRA_CONTACT_ID, 0L)
         setContentView(buildUi())
         render()
     }
@@ -152,6 +168,7 @@ class ContactsActivity : ComponentActivity() {
         column.addView(searchWrap)
 
         val scroll = ScrollView(this)
+        bodyScroll = scroll
         val body = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(16), dp(8), dp(16), dp(40))
@@ -208,11 +225,20 @@ class ContactsActivity : ComponentActivity() {
             else -> "「${contactQuery.trim()}」에 맞는 명함이 없습니다.\n이름·소속·전화번호 일부만 넣어도 찾을 수 있습니다."
         }
         listBox.removeAllViews()
+        var targetView: View? = null
         contacts.forEach { contact ->
-            listBox.addView(
-                contactCard(contact, byContact[contact.id] ?: emptyList()),
-                LinearLayout.LayoutParams(Ui.MATCH, Ui.WRAP).apply { bottomMargin = dp(12) }
-            )
+            val card = contactCard(contact, byContact[contact.id] ?: emptyList())
+            if (contact.id == targetContactId && targetContactId > 0L) {
+                card.background = Ui.round(Ui.CARD, dpf(14), Ui.ACCENT, dp(2))
+                card.contentDescription = "명함 카드 ${contact.name}"
+                targetView = card
+            }
+            listBox.addView(card, LinearLayout.LayoutParams(Ui.MATCH, Ui.WRAP).apply { bottomMargin = dp(12) })
+        }
+        val target = targetView
+        if (target != null && !scrolledToTarget) {
+            scrolledToTarget = true
+            bodyScroll.post { bodyScroll.smoothScrollTo(0, target.top) }
         }
     }
 
@@ -231,15 +257,25 @@ class ContactsActivity : ComponentActivity() {
             )
         }
         head.addView(
-            Ui.text(this, contact.name, 19f, Ui.TEXT, true),
+            Ui.text(this, Highlight.of(contact.name, contactQuery), 19f, Ui.TEXT, true),
             LinearLayout.LayoutParams(0, Ui.WRAP, 1f)
         )
         head.addView(Ui.pill(this, "명함", Ui.ACCENT))
         card.addView(head, LinearLayout.LayoutParams(Ui.MATCH, Ui.WRAP))
 
+        if (contactQuery.isNotBlank()) {
+            val kinds = SearchMatch.contactKinds(contact, contactQuery)
+            if (kinds.isNotEmpty()) {
+                card.addView(
+                    Ui.text(this, "일치  ${kinds.joinToString(" · ")}", 12f, Ui.ACCENT, true),
+                    LinearLayout.LayoutParams(Ui.MATCH, Ui.WRAP).apply { topMargin = dp(6) }
+                )
+            }
+        }
+
         if (contact.affiliationLabel().isNotBlank()) {
             card.addView(
-                Ui.text(this, contact.affiliationLabel(), 14f, Ui.SUB, true),
+                Ui.text(this, Highlight.of(contact.affiliationLabel(), contactQuery), 14f, Ui.SUB, true),
                 LinearLayout.LayoutParams(Ui.MATCH, Ui.WRAP).apply { topMargin = dp(8) }
             )
         }
@@ -251,7 +287,7 @@ class ContactsActivity : ComponentActivity() {
         }
         if (contact.memo.isNotBlank()) {
             card.addView(
-                Ui.text(this, contact.memo, 14f, Ui.SUB).apply {
+                Ui.text(this, Highlight.of(contact.memo, contactQuery), 14f, Ui.SUB).apply {
                     setLineSpacing(dp(4).toFloat(), 1f)
                     setTextIsSelectable(true)
                 },
@@ -368,7 +404,7 @@ class ContactsActivity : ComponentActivity() {
         }
         row.addView(Ui.text(this, label, 13f, Ui.SUB, true), LinearLayout.LayoutParams(dp(56), Ui.WRAP))
         row.addView(
-            Ui.text(this, value, 15f, Ui.TEXT).apply { setTextIsSelectable(true) },
+            Ui.text(this, Highlight.of(value, contactQuery), 15f, Ui.TEXT).apply { setTextIsSelectable(true) },
             LinearLayout.LayoutParams(0, Ui.WRAP, 1f)
         )
         return row
@@ -718,8 +754,4 @@ class ContactsActivity : ComponentActivity() {
         }
     }
 
-    private companion object {
-        /** 명함 카드에 펼쳐 보여 줄 매뉴얼 수(그 이상은 「외 N건」) */
-        const val MAX_MANUALS = 5
-    }
 }
