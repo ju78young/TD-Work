@@ -3,7 +3,10 @@ package com.ju78young.tdworklog.data
 import android.content.ContentValues
 import android.content.Context
 import android.database.Cursor
+import android.database.sqlite.SQLiteConstraintException
 import android.database.sqlite.SQLiteDatabase
+import android.database.sqlite.SQLiteException
+import android.database.sqlite.SQLiteFullException
 import android.database.sqlite.SQLiteOpenHelper
 import android.util.Log
 import com.ju78young.tdworklog.util.AttachmentStore
@@ -321,25 +324,176 @@ class LogDb private constructor(context: Context) :
         return writableDatabase.update("contacts", values, "id = ?", arrayOf(contact.id.toString())) > 0
     }
 
-    /** 담당자를 지우면 연결된 일지는 담당자 없음으로 남기고, 명함 사진 파일도 지운다. */
-    fun deleteContact(id: Long) {
+    /**
+     * 담당자를 지우면 연결된 일지는 담당자 없음으로 남기고, 명함 사진 파일도 지운다.
+     * DB 변경은 한 트랜잭션으로 묶어, 하나라도 실패하면 아무것도 지우지 않는다(파일도 남긴다).
+     * @return 지웠으면 true
+     */
+    fun deleteContact(id: Long): Boolean {
         val photoPath = contact(id)?.photoPath ?: ""
-        val clear = ContentValues().apply { put("contact_id", 0L) }
-        writableDatabase.update("entries", clear, "contact_id = ?", arrayOf(id.toString()))
-        writableDatabase.delete("contacts", "id = ?", arrayOf(id.toString()))
-        if (photoPath.isNotBlank()) ImageStore.delete(appContext, false, photoPath)
+        val db = writableDatabase
+        var deleted = false
+        db.beginTransaction()
+        try {
+            val clear = ContentValues().apply { put("contact_id", 0L) }
+            db.update("entries", clear, "contact_id = ?", arrayOf(id.toString()))
+            deleted = db.delete("contacts", "id = ?", arrayOf(id.toString())) > 0
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+        // 커밋이 끝난 뒤에만 사진 파일을 지운다
+        if (deleted && photoPath.isNotBlank()) ImageStore.delete(appContext, false, photoPath)
+        return deleted
     }
 
-    /** 일지와 사진·표·첨부 행, 사진·첨부 파일까지 함께 지운다. */
-    fun delete(id: Long) {
+    /** 일지와 사진·표·첨부 행, 사진·첨부 파일까지 함께 지운다. 하나라도 실패하면 전부 되돌린다. */
+    fun delete(id: Long): Boolean {
         val files = photos(id).filter { !it.isAsset }.map { it.path }
         val attachFiles = attachments(id).map { it.path }
-        writableDatabase.delete("photos", "entry_id = ?", arrayOf(id.toString()))
-        writableDatabase.delete("tables", "entry_id = ?", arrayOf(id.toString()))
-        writableDatabase.delete("attachments", "entry_id = ?", arrayOf(id.toString()))
-        writableDatabase.delete("entries", "id = ?", arrayOf(id.toString()))
+        val db = writableDatabase
+        var deleted = false
+        db.beginTransaction()
+        try {
+            db.delete("photos", "entry_id = ?", arrayOf(id.toString()))
+            db.delete("tables", "entry_id = ?", arrayOf(id.toString()))
+            db.delete("attachments", "entry_id = ?", arrayOf(id.toString()))
+            deleted = db.delete("entries", "id = ?", arrayOf(id.toString())) > 0
+            if (deleted) db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+        if (!deleted) return false
         files.forEach { name -> runCatching { File(ImageStore.photosDir(appContext), name).delete() } }
         attachFiles.forEach { name -> AttachmentStore.delete(appContext, name) }
+        return true
+    }
+
+    /**
+     * 수정 화면에서 저장을 누를 때 일지 한 건과 사진·표·첨부의 변경을 한 트랜잭션으로 저장한다.
+     * 하나라도 실패하면 전부 되돌리고 [SaveException] 을 던진다(반쯤 저장된 상태가 남지 않는다).
+     * 지워진 사진·첨부 파일은 커밋이 끝난 뒤에만 실제로 지운다 — 되돌릴 때 파일까지 잃지 않도록.
+     *
+     * @return 저장한 일지 id
+     */
+    fun saveManual(draft: ManualDraft): Long {
+        val db = writableDatabase
+        val photoFilesToDelete = ArrayList<String>()
+        val attachToDelete = ArrayList<String>()
+        var savedId = 0L
+        db.beginTransaction()
+        try {
+            val e = draft.entry
+            val id: Long = if (e.id > 0L) {
+                val n = db.update("entries", entryValues(e, update = true), "id = ?", arrayOf(e.id.toString()))
+                if (n != 1) throw SaveException("매뉴얼을 찾을 수 없습니다 (이미 삭제되었을 수 있습니다)")
+                e.id
+            } else {
+                val newId = db.insertOrThrow("entries", null, entryValues(e, update = false))
+                if (newId <= 0L) throw SaveException("매뉴얼을 저장하지 못했습니다")
+                newId
+            }
+
+            // 지우기로 한 사진 — 이 매뉴얼 사진만 지운다
+            for (pid in draft.removedPhotoIds) {
+                val p = photo(pid) ?: continue
+                if (p.entryId != id) continue
+                val n = db.delete("photos", "id = ? AND entry_id = ?", arrayOf(pid.toString(), id.toString()))
+                if (n > 0 && !p.isAsset) photoFilesToDelete += p.path
+            }
+
+            // 남은 사진 — 화면에 놓인 순서(index)를 sort_order 로 저장한다
+            draft.photos.forEachIndexed { index, p ->
+                val values = ContentValues().apply {
+                    put("entry_id", id)
+                    put("is_asset", if (p.isAsset) 1 else 0)
+                    put("path", p.path)
+                    put("caption", p.caption)
+                    put("sort_order", index)
+                }
+                if (p.id > 0L) {
+                    val n = db.update("photos", values, "id = ? AND entry_id = ?", arrayOf(p.id.toString(), id.toString()))
+                    if (n != 1) throw SaveException("사진 정보를 저장하지 못했습니다")
+                } else {
+                    if (p.path.isBlank()) throw SaveException("사진 파일이 없어 저장하지 못했습니다")
+                    val pid = db.insertOrThrow("photos", null, values)
+                    if (pid <= 0L) throw SaveException("사진 정보를 저장하지 못했습니다")
+                }
+            }
+
+            // 표 — 통째로 다시 쓴다
+            db.delete("tables", "entry_id = ?", arrayOf(id.toString()))
+            draft.tables.forEachIndexed { index, t ->
+                val values = ContentValues().apply {
+                    put("entry_id", id)
+                    put("title", t.title)
+                    put("pos", index)
+                    put("has_header", if (t.hasHeader) 1 else 0)
+                    put("cells", t.toJson())
+                }
+                db.insertOrThrow("tables", null, values)
+            }
+
+            // 지우기로 한 첨부 — 이 매뉴얼 첨부만 지운다
+            for (aid in draft.removedAttachmentIds) {
+                val path = readableDatabase.rawQuery(
+                    "SELECT path FROM attachments WHERE id = ? AND entry_id = ?",
+                    arrayOf(aid.toString(), id.toString())
+                ).use { c -> if (c.moveToFirst()) c.getString(0) ?: "" else "" }
+                if (path.isEmpty()) continue
+                val n = db.delete("attachments", "id = ? AND entry_id = ?", arrayOf(aid.toString(), id.toString()))
+                if (n > 0) attachToDelete += path
+            }
+
+            // 새로 붙인 첨부
+            val now = System.currentTimeMillis()
+            for (f in draft.files) {
+                if (f.id > 0L) continue
+                if (f.path.isBlank()) throw SaveException("첨부 파일이 없어 저장하지 못했습니다")
+                val values = ContentValues().apply {
+                    put("entry_id", id)
+                    put("display_name", f.name)
+                    put("mime", f.mime)
+                    put("byte_size", f.size)
+                    put("path", f.path)
+                    put("added_at", now)
+                }
+                val fid = db.insertOrThrow("attachments", null, values)
+                if (fid <= 0L) throw SaveException("첨부 파일 정보를 저장하지 못했습니다")
+            }
+
+            db.setTransactionSuccessful()
+            savedId = id
+        } finally {
+            db.endTransaction()
+        }
+        // 커밋이 끝났으니 이제 지운 파일을 실제로 지운다
+        photoFilesToDelete.forEach { name -> runCatching { File(ImageStore.photosDir(appContext), name).delete() } }
+        attachToDelete.forEach { name -> AttachmentStore.delete(appContext, name) }
+        return savedId
+    }
+
+    private fun entryValues(entry: LogEntry, update: Boolean): ContentValues {
+        val now = System.currentTimeMillis()
+        return ContentValues().apply {
+            put("title", entry.title.trim())
+            put("category", Categories.normalize(entry.category))
+            put("log_date", entry.date)
+            put("symptom", entry.symptom.trim())
+            put("cause", entry.cause.trim())
+            put("action", entry.action.trim())
+            put("memo", entry.memo.trim())
+            put("keywords", entry.keywords)
+            put("page_no", entry.page)
+            put("is_builtin", if (entry.isBuiltin) 1 else 0)
+            put("sort_order", entry.sortOrder)
+            put("updated_at", now)
+            put("contact_id", entry.contactId)
+            if (!update) {
+                put("created_at", now)
+                if (entry.updatedAt > 0) put("updated_at", entry.updatedAt)
+            }
+        }
     }
 
     fun addPhoto(entryId: Long, isAsset: Boolean, path: String, caption: String): Long {
@@ -354,16 +508,16 @@ class LogDb private constructor(context: Context) :
         return writableDatabase.insert("photos", null, values)
     }
 
-    /** 사진 설명(caption)과 순서를 고친다. */
-    fun updatePhoto(photoId: Long, caption: String, sortOrder: Int) {
+    /** 사진 설명(caption)과 순서를 고친다. 고친 행이 없으면 false */
+    fun updatePhoto(photoId: Long, caption: String, sortOrder: Int): Boolean {
         val values = ContentValues().apply {
             put("caption", caption)
             put("sort_order", sortOrder)
         }
-        writableDatabase.update("photos", values, "id = ?", arrayOf(photoId.toString()))
+        return writableDatabase.update("photos", values, "id = ?", arrayOf(photoId.toString())) > 0
     }
 
-    /** 일지의 표 블록을 통째로 바꿔 쓴다(순서·행·열 변경 포함). */
+    /** 일지의 표 블록을 통째로 바꿔 쓴다(순서·행·열 변경 포함). 실패하면 되돌리고 예외를 던진다. */
     fun replaceTables(entryId: Long, list: List<LogTable>) {
         writableDatabase.beginTransaction()
         try {
@@ -376,7 +530,7 @@ class LogDb private constructor(context: Context) :
                     put("has_header", if (t.hasHeader) 1 else 0)
                     put("cells", t.toJson())
                 }
-                writableDatabase.insert("tables", null, values)
+                writableDatabase.insertOrThrow("tables", null, values)
             }
             writableDatabase.setTransactionSuccessful()
         } finally {
@@ -396,20 +550,22 @@ class LogDb private constructor(context: Context) :
         return writableDatabase.insert("attachments", null, values)
     }
 
-    /** 첨부 행과 앱 안 파일을 함께 지운다. */
-    fun deleteAttachment(attachmentId: Long) {
+    /** 첨부 행과 앱 안 파일을 함께 지운다. 행이 지워진 뒤에만 파일을 지운다. */
+    fun deleteAttachment(attachmentId: Long): Boolean {
         val path = readableDatabase.rawQuery(
             "SELECT path FROM attachments WHERE id = ?",
             arrayOf(attachmentId.toString())
         ).use { c -> if (c.moveToFirst()) c.getString(0) ?: "" else "" }
-        writableDatabase.delete("attachments", "id = ?", arrayOf(attachmentId.toString()))
-        if (path.isNotEmpty()) AttachmentStore.delete(appContext, path)
+        val n = writableDatabase.delete("attachments", "id = ?", arrayOf(attachmentId.toString()))
+        if (n > 0 && path.isNotEmpty()) AttachmentStore.delete(appContext, path)
+        return n > 0
     }
 
-    fun deletePhoto(photoId: Long) {
-        val p = photo(photoId) ?: return
-        writableDatabase.delete("photos", "id = ?", arrayOf(photoId.toString()))
-        if (!p.isAsset) runCatching { File(ImageStore.photosDir(appContext), p.path).delete() }
+    fun deletePhoto(photoId: Long): Boolean {
+        val p = photo(photoId) ?: return false
+        val n = writableDatabase.delete("photos", "id = ?", arrayOf(photoId.toString()))
+        if (n > 0 && !p.isAsset) runCatching { File(ImageStore.photosDir(appContext), p.path).delete() }
+        return n > 0
     }
 
     // ------------------------------------------------------------------ 내부
@@ -533,6 +689,16 @@ class LogDb private constructor(context: Context) :
             instance ?: synchronized(this) {
                 instance ?: LogDb(context).also { instance = it }
             }
+
+        /** 저장 실패를 사람이 읽을 수 있는 말로 바꾼다(원인 안내에 쓴다). */
+        fun saveErrorReason(t: Throwable): String = when (t) {
+            is SaveException -> t.message?.takeIf { it.isNotBlank() } ?: "매뉴얼을 저장하지 못했습니다"
+            is SQLiteFullException -> "기기 저장 공간이 부족해 저장하지 못했습니다. 공간을 비운 뒤 다시 시도해 주세요."
+            is SQLiteConstraintException -> "데이터 모양이 맞지 않아 저장하지 못했습니다 (${t.message ?: "제약 조건"})"
+            is SQLiteException -> "데이터베이스 오류: ${t.message ?: "알 수 없는 오류"}"
+            else -> t.message?.takeIf { it.isNotBlank() }?.let { "저장 중 오류: $it" }
+                ?: "알 수 없는 오류로 저장하지 못했습니다"
+        }
 
         /** 테스트에서 DB 를 처음 상태로 되돌린다(앱에서는 쓰지 않음) */
         fun resetForTest() {

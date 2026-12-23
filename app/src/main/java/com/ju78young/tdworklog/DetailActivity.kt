@@ -331,8 +331,23 @@ class DetailActivity : ComponentActivity() {
         } else {
             dp(150)
         }
-        if (bmp != null) image.setImageBitmap(bmp)
-        box.addView(image, LinearLayout.LayoutParams(Ui.MATCH, height).apply { topMargin = dp(8) })
+        if (bmp != null) {
+            image.setImageBitmap(bmp)
+        } else {
+            // 파일이 없거나 그림이 아닌 파일 — 빈 회색 칸 대신 이유를 보여 준다
+            image.background = Ui.round(0xFFF1F3F6.toInt(), dpf(10))
+            image.contentDescription = "사진을 불러올 수 없습니다"
+        }
+        val holder = FrameLayout(this)
+        holder.addView(image, FrameLayout.LayoutParams(Ui.MATCH, height))
+        if (bmp == null) {
+            holder.addView(
+                Ui.text(this, "사진을 불러올 수 없습니다\n(파일이 없거나 그림 파일이 아닙니다)", 13f, Ui.SUB)
+                    .apply { gravity = Gravity.CENTER },
+                FrameLayout.LayoutParams(Ui.MATCH, height)
+            )
+        }
+        box.addView(holder, LinearLayout.LayoutParams(Ui.MATCH, height).apply { topMargin = dp(8) })
 
         val caption = photo.caption.trim()
         if (caption.isNotEmpty()) {
@@ -468,7 +483,10 @@ class DetailActivity : ComponentActivity() {
             .setTitle("첨부 삭제")
             .setMessage("「${a.name}」을(를) 지울까요?\n앱 안에 복사해 둔 파일도 함께 지워집니다.")
             .setPositiveButton("삭제") { _, _ ->
-                db.deleteAttachment(a.id)
+                val ok = runCatching { db.deleteAttachment(a.id) }.getOrDefault(false)
+                if (!ok) {
+                    Toast.makeText(this, "첨부를 지우지 못했습니다. 다시 시도해 주세요", Toast.LENGTH_LONG).show()
+                }
                 render()
             }
             .setNegativeButton("취소", null)
@@ -489,7 +507,12 @@ class DetailActivity : ComponentActivity() {
             .setTitle("매뉴얼 삭제")
             .setMessage("「${entry.title}」을(를) 삭제할까요?\n붙인 사진과 첨부 파일도 함께 지워집니다.")
             .setPositiveButton("삭제") { _, _ ->
-                db.delete(entryId)
+                val ok = runCatching { db.delete(entryId) }.getOrDefault(false)
+                if (!ok) {
+                    Toast.makeText(this, "매뉴얼을 삭제하지 못했습니다. 다시 시도해 주세요", Toast.LENGTH_LONG).show()
+                    return@setPositiveButton
+                }
+                setResult(RESULT_OK)
                 finish()
             }
             .setNegativeButton("취소", null)

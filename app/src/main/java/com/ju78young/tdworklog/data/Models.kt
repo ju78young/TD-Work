@@ -190,6 +190,38 @@ data class LogTable(
     }
 }
 
+// ---------------------------------------------------------------- 저장 초안 (한 트랜잭션으로 묶을 값)
+
+/** 수정 화면의 사진 블록 한 장 — id > 0 이면 이미 저장된 사진, 0 이면 새로 붙인 사진 */
+data class ManualPhoto(
+    val id: Long,
+    val isAsset: Boolean,
+    val path: String,
+    val caption: String
+)
+
+/** 수정 화면의 첨부 파일 블록 한 건 — id > 0 이면 이미 저장된 첨부, 0 이면 새로 붙인 파일 */
+data class ManualFile(
+    val id: Long,
+    val name: String,
+    val mime: String,
+    val size: Long,
+    val path: String
+)
+
+/** 일지 한 건과 사진·표·첨부의 변경을 한 번에 저장할 내용 */
+data class ManualDraft(
+    val entry: LogEntry,
+    val photos: List<ManualPhoto>,
+    val tables: List<LogTable>,
+    val files: List<ManualFile>,
+    val removedPhotoIds: List<Long>,
+    val removedAttachmentIds: List<Long>
+)
+
+/** 저장이 거부된 이유를 사람이 읽을 수 있는 말로 전하는 예외 */
+class SaveException(message: String) : Exception(message)
+
 object Categories {
     const val ALL = "전체"
 

@@ -30,6 +30,9 @@ import com.ju78young.tdworklog.data.LogAttachment
 import com.ju78young.tdworklog.data.LogDb
 import com.ju78young.tdworklog.data.LogEntry
 import com.ju78young.tdworklog.data.LogTable
+import com.ju78young.tdworklog.data.ManualDraft
+import com.ju78young.tdworklog.data.ManualFile
+import com.ju78young.tdworklog.data.ManualPhoto
 import com.ju78young.tdworklog.ui.Ui
 import com.ju78young.tdworklog.ui.dp
 import com.ju78young.tdworklog.ui.dpf
@@ -94,6 +97,16 @@ class EditActivity : ComponentActivity() {
     private var contactId: Long = 0L
     private lateinit var blocksBox: LinearLayout
     private lateinit var busy: TextView
+    private lateinit var saveBtn: TextView
+
+    /** 저장 중 중복 클릭(두 번 누르기)을 막는다 */
+    private var saving = false
+
+    /** 사진·파일을 가져오는 중인 수 — 가져오는 동안에는 저장하지 않게 한다 */
+    private var importing = 0
+
+    /** 화면을 처음 열었을 때의 입력 상태 — 나가기 전에 정말 바뀐 것이 있는지 견줄 때 쓴다 */
+    private var initialSnapshot: String = ""
 
     /** 열려 있는 명함 고르기 창 — 카드를 골랐을 때 이 창만 닫는다 */
     private var pickDialog: AlertDialog? = null
@@ -130,9 +143,37 @@ class EditActivity : ComponentActivity() {
         db = LogDb.get(this)
         entryId = intent.getLongExtra(EXTRA_ID, 0L)
         setContentView(buildUi())
-        if (entryId > 0L) loadExisting() else date = today()
+        if (entryId > 0L) {
+            if (!loadExisting()) return
+        } else {
+            date = today()
+        }
         renderDate()
         renderBlocks()
+        initialSnapshot = snapshot()
+    }
+
+    /** 화면에 적힌 값과 블록 상태를 한 줄로 — 처음 상태와 다르면 저장하지 않은 변경이 있다 */
+    private fun snapshot(): String = buildString {
+        append(titleEt.text).append('\u0001')
+        append(category).append('\u0001')
+        append(date).append('\u0001')
+        append(contactId).append('\u0001')
+        append(symptomEt.text).append('\u0001')
+        append(causeEt.text).append('\u0001')
+        append(actionEt.text).append('\u0001')
+        append(memoEt.text).append('\u0001')
+        blocks.forEach { b ->
+            when (b) {
+                is Block.Photo -> append("P:").append(b.dbId).append(':').append(b.path).append(':').append(b.caption).append('\u0002')
+                is Block.Table -> {
+                    append("T:").append(b.title).append(':').append(b.hasHeader)
+                    b.cells.forEach { row -> append('['); row.forEach { append(it).append('|') }; append(']') }
+                    append('\u0002')
+                }
+                is Block.File -> append("F:").append(b.dbId).append(':').append(b.path).append('\u0002')
+            }
+        }
     }
 
     override fun onResume() {
@@ -160,8 +201,9 @@ class EditActivity : ComponentActivity() {
         )
         val barTitle = Ui.text(this, "새 매뉴얼", 17f, Ui.TEXT, true)
         bar.addView(barTitle, LinearLayout.LayoutParams(0, Ui.WRAP, 1f).apply { gravity = Gravity.CENTER })
+        saveBtn = Ui.primaryBtn(this, "저장", sizeSp = 16f, minHeightDp = 48) { save() }
         bar.addView(
-            Ui.primaryBtn(this, "저장", sizeSp = 16f, minHeightDp = 48) { save() },
+            saveBtn,
             LinearLayout.LayoutParams(Ui.WRAP, Ui.WRAP)
         )
         column.addView(bar)
@@ -576,8 +618,14 @@ class EditActivity : ComponentActivity() {
 
     // ------------------------------------------------------------------ 기존 값
 
-    private fun loadExisting() {
-        val e: LogEntry = db.get(entryId) ?: return
+    /** 기존 매뉴얼을 폼에 채운다. 매뉴얼이 없으면(이미 지워졌으면) 안내하고 닫는다. */
+    private fun loadExisting(): Boolean {
+        val e: LogEntry = db.get(entryId) ?: run {
+            toast("매뉴얼을 찾을 수 없습니다 (이미 삭제되었을 수 있습니다)")
+            setResult(RESULT_CANCELED)
+            finish()
+            return false
+        }
         isBuiltin = e.isBuiltin
         page = e.page
         keywords = e.keywords
@@ -605,6 +653,7 @@ class EditActivity : ComponentActivity() {
         }
         loaded.sortedBy { it.first }.forEach { blocks += it.second }
         paintChips()
+        return true
     }
 
     private fun today(): String = SimpleDateFormat("yyyy-MM-dd", Locale.KOREA).format(Date())
@@ -903,24 +952,33 @@ class EditActivity : ComponentActivity() {
 
     private fun importUris(uris: List<Uri>) {
         busy.text = "사진 넣는 중… (${uris.size}장)"
+        importing++
         Thread {
             val names = ArrayList<String>()
+            var failed = 0
             for (u in uris) {
                 val n = ImageStore.importUri(this, u)
-                if (n != null) names += n
+                if (n != null) names += n else failed++
             }
             runOnUiThread {
+                importing--
                 for (n in names) {
                     newFiles += n
                     blocks += Block.Photo(0L, false, n, "")
                 }
-                busy.text = if (names.isEmpty()) "사진을 넣지 못했습니다" else ""
+                busy.text = when {
+                    names.isEmpty() -> "사진을 넣지 못했습니다 (그림 파일인지 확인해 주세요)"
+                    failed > 0 -> "사진 ${names.size}장을 넣었고 ${failed}장은 넣지 못했습니다"
+                    else -> ""
+                }
                 renderBlocks()
             }
         }.start()
     }
 
-    private fun importFiles(files: List<File>) {        busy.text = "사진 넣는 중…"
+    private fun importFiles(files: List<File>) {
+        busy.text = "사진 넣는 중…"
+        importing++
         Thread {
             val names = ArrayList<String>()
             for (f in files) {
@@ -929,11 +987,12 @@ class EditActivity : ComponentActivity() {
                 f.delete()
             }
             runOnUiThread {
+                importing--
                 for (n in names) {
                     newFiles += n
                     blocks += Block.Photo(0L, false, n, "")
                 }
-                busy.text = if (names.isEmpty()) "사진을 넣지 못했습니다" else ""
+                busy.text = if (names.isEmpty()) "사진을 넣지 못했습니다 (그림 파일인지 확인해 주세요)" else ""
                 renderBlocks()
             }
         }.start()
@@ -944,12 +1003,14 @@ class EditActivity : ComponentActivity() {
     /** 고른 일반 파일을 앱 전용 첨부 폴더(filesDir/attachments)로 복사한다. */
     private fun importAttachment(uri: Uri) {
         busy.text = "파일 넣는 중…"
+        importing++
         Thread {
             val imported = AttachmentStore.importUri(this, uri)
             runOnUiThread {
+                importing--
                 if (imported == null) {
                     busy.text = ""
-                    toast("파일을 넣지 못했습니다")
+                    toast("파일을 넣지 못했습니다 (파일을 읽을 수 있는지 확인해 주세요)")
                     renderBlocks()
                     return@runOnUiThread
                 }
@@ -967,7 +1028,18 @@ class EditActivity : ComponentActivity() {
 
     // ------------------------------------------------------------------ 저장
 
+    /**
+     * 저장 — 일지·사진·표·첨부를 한 트랜잭션으로 저장한다.
+     * - 저장하는 동안 한 번만 실행된다(두 번 눌러도 중복 저장하지 않음)
+     * - DB 반영이 실패하면 화면을 닫지 않고, 원인을 알려 주고 다시 시도하게 한다
+     * - 성공했을 때만 입력한 내용을 비우고 결과를 돌려준다
+     */
     private fun save() {
+        if (saving) return
+        if (importing > 0) {
+            toast("사진·파일을 넣는 중입니다. 잠시 후 다시 저장해 주세요")
+            return
+        }
         val title = titleEt.text.toString().trim()
         if (title.isEmpty()) {
             toast("제목을 입력해 주세요")
@@ -990,61 +1062,73 @@ class EditActivity : ComponentActivity() {
             sortOrder = sortOrder,
             contactId = contactId
         )
+        val draft = buildDraft(entry)
 
-        val id: Long = if (entryId > 0L) {
-            db.update(entry)
-            entryId
-        } else {
-            db.insert(entry)
-        }
-        if (id <= 0L) {
-            toast("저장하지 못했습니다")
+        saving = true
+        saveBtn.isEnabled = false
+        saveBtn.alpha = 0.6f
+        saveBtn.text = "저장 중…"
+
+        val id: Long = try {
+            db.saveManual(draft)
+        } catch (t: Throwable) {
+            saving = false
+            saveBtn.isEnabled = true
+            saveBtn.alpha = 1f
+            saveBtn.text = "저장"
+            showSaveFailure(t)
             return
         }
 
-        removedPhotoIds.forEach { db.deletePhoto(it) }
+        newFiles.clear()
+        newAttachmentPaths.clear()
+        setResult(RESULT_OK, Intent().putExtra(EXTRA_ID, id))
+        finish()
+    }
+
+    /** 화면의 일지·사진·표·첨부를 저장용 초안으로 묶는다 */
+    private fun buildDraft(entry: LogEntry): ManualDraft {
+        val photos = ArrayList<ManualPhoto>()
         val tables = ArrayList<LogTable>()
+        val files = ArrayList<ManualFile>()
         blocks.forEachIndexed { index, block ->
             when (block) {
-                is Block.Photo -> {
-                    if (block.dbId > 0L) {
-                        db.updatePhoto(block.dbId, block.caption, index)
-                    } else {
-                        val pid = db.addPhoto(id, block.isAsset, block.path, block.caption)
-                        db.updatePhoto(pid, block.caption, index)
-                    }
-                }
+                is Block.Photo -> photos += ManualPhoto(block.dbId, block.isAsset, block.path, block.caption)
                 is Block.Table -> tables += LogTable(
-                    entryId = id,
+                    entryId = entry.id,
                     title = block.title.trim(),
                     pos = index,
                     hasHeader = block.hasHeader,
                     cells = block.cells
                 )
-                is Block.File -> {
-                    if (block.dbId <= 0L) {
-                        db.addAttachment(id, block.name, block.mime, block.size, block.path)
-                    }
-                }
+                is Block.File -> files += ManualFile(block.dbId, block.name, block.mime, block.size, block.path)
             }
         }
-        removedAttachmentIds.forEach { db.deleteAttachment(it) }
-        db.replaceTables(id, tables)
-        newFiles.clear()
-        newAttachmentPaths.clear()
+        return ManualDraft(entry, photos, tables, files, removedPhotoIds.toList(), removedAttachmentIds.toList())
+    }
 
-        setResult(RESULT_OK, Intent().putExtra(EXTRA_ID, id))
-        finish()
+    /** 저장 실패 안내 — 원인을 보여 주고, 입력한 내용은 그대로 둔 채 다시 시도하게 한다. */
+    private fun showSaveFailure(t: Throwable) {
+        val reason = LogDb.saveErrorReason(t)
+        AlertDialog.Builder(this, android.R.style.Theme_Material_Light_Dialog_Alert)
+            .setTitle("저장하지 못했습니다")
+            .setMessage("$reason\n\n입력한 내용은 그대로 남아 있습니다. 다시 저장해 보세요.")
+            .setPositiveButton("다시 시도") { _, _ -> save() }
+            .setNegativeButton("닫기", null)
+            .setCancelable(true)
+            .show()
     }
 
     private fun askCancel() {
-        val dirty = titleEt.text.toString().isNotBlank()
+        if (saving) return
+        val dirty = snapshot() != initialSnapshot
         if (!dirty) {
             cancel()
             return
         }
         AlertDialog.Builder(this, android.R.style.Theme_Material_Light_Dialog_Alert)
-            .setMessage("저장하지 않고 나갈까요?")
+            .setTitle("저장하지 않고 나갈까요?")
+            .setMessage("적은 내용이 저장되지 않습니다.")
             .setPositiveButton("나가기") { _, _ -> cancel() }
             .setNegativeButton("계속 쓰기", null)
             .show()

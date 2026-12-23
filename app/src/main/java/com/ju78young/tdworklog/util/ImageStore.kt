@@ -8,6 +8,7 @@ import android.net.Uri
 import androidx.exifinterface.media.ExifInterface
 import java.io.File
 import java.io.InputStream
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.math.max
 
 /**
@@ -19,13 +20,21 @@ object ImageStore {
     private const val PHOTO_DIR = "photos"
     private const val MAX_IMPORT_PX = 2400
 
+    /** 같은 밀리초에 여러 장을 넣어도 이름이 겹치지 않게 하는 번호 */
+    private val seq = AtomicInteger(0)
+
     fun photosDir(ctx: Context): File = File(ctx.filesDir, PHOTO_DIR).apply { mkdirs() }
 
-    fun fileFor(ctx: Context, name: String): File = File(photosDir(ctx), name)
+    /** 사진 파일 경로 — 이름에 경로 구분자가 들어와도 사진 폴더 밖을 가리키지 않는다 */
+    fun fileFor(ctx: Context, name: String): File = File(photosDir(ctx), File(name).name)
 
     /** 갤러리·카메라에서 받은 Uri 를 앱 사진 폴더로 복사하고 파일 이름을 돌려준다. */
     fun importUri(ctx: Context, uri: Uri): String? {
-        val tmp = File(ctx.cacheDir, "import_${System.currentTimeMillis()}.bin")
+        val tmp = try {
+            File.createTempFile("import_", ".bin", ctx.cacheDir)
+        } catch (t: Throwable) {
+            return null
+        }
         return try {
             val input = ctx.contentResolver.openInputStream(uri) ?: return null
             input.use { i -> tmp.outputStream().use { o -> i.copyTo(o) } }
@@ -53,14 +62,28 @@ object ImageStore {
             bmp = rotateByExif(src, bmp) ?: bmp
             bmp = shrink(bmp, MAX_IMPORT_PX)
 
-            val name = "p_${System.currentTimeMillis()}_${(100..999).random()}.jpg"
-            File(photosDir(ctx), name).outputStream().use { out ->
-                bmp.compress(Bitmap.CompressFormat.JPEG, 88, out)
+            val name = newPhotoName(ctx)
+            val out = File(photosDir(ctx), name)
+            out.outputStream().use { stream ->
+                bmp.compress(Bitmap.CompressFormat.JPEG, 88, stream)
             }
             bmp.recycle()
+            // 쓰다가 실패해 빈 파일이 남으면 사진으로 넣지 않는다
+            if (!out.exists() || out.length() <= 0L) {
+                out.delete()
+                return null
+            }
             name
         } catch (t: Throwable) {
             null
+        }
+    }
+
+    private fun newPhotoName(ctx: Context): String {
+        val dir = photosDir(ctx)
+        while (true) {
+            val name = "p_${System.currentTimeMillis()}_${seq.incrementAndGet()}_${(100..999).random()}.jpg"
+            if (!File(dir, name).exists()) return name
         }
     }
 
@@ -104,14 +127,14 @@ object ImageStore {
     }
 
     fun delete(ctx: Context, isAsset: Boolean, path: String) {
-        if (isAsset) return
+        if (isAsset || path.isBlank()) return
         runCatching { fileFor(ctx, path).delete() }
     }
 
     // ------------------------------------------------------------------ 내부
 
     private fun open(ctx: Context, isAsset: Boolean, path: String): InputStream? = try {
-        if (isAsset) ctx.assets.open("seed/$path") else File(photosDir(ctx), path).inputStream()
+        if (isAsset) ctx.assets.open("seed/$path") else fileFor(ctx, path).inputStream()
     } catch (t: Throwable) {
         null
     }

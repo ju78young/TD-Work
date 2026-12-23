@@ -589,15 +589,26 @@ class ContactsActivity : ComponentActivity() {
         }
         formState.applyParsed = { parsed ->
             // 이미 적은 칸은 덮지 않고 빈 칸만 채운다
-            fun fill(input: EditText, value: String) {
-                if (value.isNotBlank() && input.text.toString().isBlank()) input.setText(value)
+            val filled = ArrayList<String>()
+            fun fill(label: String, input: EditText, value: String) {
+                if (value.isNotBlank() && input.text.toString().isBlank()) {
+                    input.setText(value)
+                    filled += label
+                }
             }
-            fill(name, parsed.name)
-            fill(organization, parsed.organization)
-            fill(title, parsed.title)
-            fill(phone, parsed.phone)
-            fill(email, parsed.email)
-            fill(memo, parsed.memo)
+            fill("이름", name, parsed.name)
+            fill("소속", organization, parsed.organization)
+            fill("직책", title, parsed.title)
+            fill("전화", phone, parsed.phone)
+            fill("이메일", email, parsed.email)
+            fill("메모", memo, parsed.memo)
+            if (filled.isNotEmpty()) {
+                Toast.makeText(
+                    this,
+                    "${filled.joinToString("·")} 칸을 채웠습니다. 사진과 대조해 고친 뒤 저장하세요",
+                    Toast.LENGTH_LONG
+                ).show()
+            }
         }
         formState.refreshPhoto()
 
@@ -626,7 +637,9 @@ class ContactsActivity : ComponentActivity() {
             if (activeForm === formState) activeForm = null
         }
         dialog.setOnShowListener {
+            var savingContact = false
             dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                if (savingContact) return@setOnClickListener
                 val contactName = name.text.toString().trim()
                 if (contactName.isEmpty()) {
                     name.error = "이름을 입력해 주세요"
@@ -644,9 +657,17 @@ class ContactsActivity : ComponentActivity() {
                     photoPath = formState.photoPath,
                     updatedAt = existing?.updatedAt ?: 0L
                 )
-                val ok = if (existing == null) db.insertContact(value) > 0 else db.updateContact(value)
+                savingContact = true
+                val ok = try {
+                    if (existing == null) db.insertContact(value) > 0 else db.updateContact(value)
+                } catch (t: Throwable) {
+                    Toast.makeText(this, "명함을 저장하지 못했습니다: ${t.message ?: "알 수 없는 오류"}", Toast.LENGTH_LONG).show()
+                    savingContact = false
+                    return@setOnClickListener
+                }
                 if (!ok) {
-                    Toast.makeText(this, "명함을 저장하지 못했습니다", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(this, "명함을 저장하지 못했습니다. 다시 시도해 주세요", Toast.LENGTH_LONG).show()
+                    savingContact = false
                     return@setOnClickListener
                 }
                 formState.saved = true
@@ -670,8 +691,12 @@ class ContactsActivity : ComponentActivity() {
             .setTitle("명함 삭제")
             .setMessage("「${contact.name}」 명함을 지울까요?\n연결된 매뉴얼은 명함 없음으로 남습니다.")
             .setPositiveButton("삭제") { _, _ ->
-                db.deleteContact(contact.id)
-                render()
+                val ok = runCatching { db.deleteContact(contact.id) }.getOrDefault(false)
+                if (ok) {
+                    render()
+                } else {
+                    Toast.makeText(this, "명함을 지우지 못했습니다. 다시 시도해 주세요", Toast.LENGTH_LONG).show()
+                }
             }
             .setNegativeButton("취소", null)
             .show()
