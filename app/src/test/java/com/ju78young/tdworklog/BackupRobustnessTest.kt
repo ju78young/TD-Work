@@ -172,6 +172,14 @@ class BackupRobustnessTest {
     }
 
     @Test
+    fun `복원 한도 기본값은 파일 500MB·전체 2GB·50,000개다`() {
+        assertEquals(50_000, BackupManager.MAX_ENTRIES)
+        assertEquals(500L * 1024 * 1024, BackupManager.MAX_FILE_BYTES)
+        assertEquals(2048L * 1024 * 1024, BackupManager.MAX_TOTAL_BYTES)
+        assertTrue("전체 한도는 Long 으로 넘치지 않고 파일 한도보다 커야 한다", BackupManager.MAX_TOTAL_BYTES > BackupManager.MAX_FILE_BYTES)
+    }
+
+    @Test
     fun `zip 안 파일 수가 한도를 넘으면 풀지 않고 거부한다`() {
         val bytes = zipOf(
             "backup.json" to json(entryJson("파일 수")),

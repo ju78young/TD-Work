@@ -38,9 +38,9 @@ object BackupManager {
     private const val ATTACH_PREFIX = "attachments/"
 
     /** 풀었을 때 받아 줄 수 있는 한도 — zip 폭탄·꽉 찬 저장소로 앱이 멈추지 않게 */
-    const val MAX_ENTRIES = 20_000
-    const val MAX_FILE_BYTES = 200L * 1024 * 1024
-    const val MAX_TOTAL_BYTES = 600L * 1024 * 1024
+    const val MAX_ENTRIES = 50_000
+    const val MAX_FILE_BYTES = 500L * 1024 * 1024
+    const val MAX_TOTAL_BYTES = 2048L * 1024 * 1024
     const val MAX_JSON_BYTES = 32L * 1024 * 1024
 
     /** 복원을 시작조차 할 수 없거나, 도중에 오류가 나 전부 되돌린 이유 */
