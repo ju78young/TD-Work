@@ -568,6 +568,22 @@ class LogDb private constructor(context: Context) :
         return n > 0
     }
 
+    /**
+     * 여러 DB 변경을 한 트랜잭션으로 묶는다(백업 복원 등). block 이 끝까지 가면 커밋, 예외면 전부 되돌린다.
+     * 안쪽에서 beginTransaction 을 다시 불러도(예: replaceTables) 바깥 트랜잭션이 최종 커밋을 정한다.
+     */
+    fun <T> inTransaction(block: () -> T): T {
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            val result = block()
+            db.setTransactionSuccessful()
+            return result
+        } finally {
+            db.endTransaction()
+        }
+    }
+
     // ------------------------------------------------------------------ 내부
 
     private fun readEntry(c: Cursor): LogEntry = LogEntry(

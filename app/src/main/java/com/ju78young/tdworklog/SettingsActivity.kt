@@ -174,7 +174,7 @@ class SettingsActivity : ComponentActivity() {
         ) { createDoc.launch(BackupManager.suggestedFileName()) }, LinearLayout.LayoutParams(Ui.MATCH, Ui.WRAP))
         body.addView(actionCard(
             "백업 가져오기 (ZIP)",
-            "내보낸 zip 을 불러옵니다. 지금 매뉴얼에 더해지고, 같은 기본 자료(쪽 번호)는 건너뜁니다."
+            "내보낸 zip 을 불러옵니다. 지금 매뉴얼에 더해지고, 같은 기본 자료(쪽 번호)와 이미 같은 내용의 매뉴얼은 건너뜁니다. 복원 중 오류가 나면 이전 상태로 모두 되돌립니다."
         ) { openDoc.launch(arrayOf("*/*")) }, LinearLayout.LayoutParams(Ui.MATCH, Ui.WRAP).apply { topMargin = dp(10) })
 
         // 업데이트
@@ -306,7 +306,12 @@ class SettingsActivity : ComponentActivity() {
     private fun confirmImport(uri: Uri) {
         AlertDialog.Builder(this, android.R.style.Theme_Material_Light_Dialog_Alert)
             .setTitle("백업 가져오기")
-            .setMessage("지금 매뉴얼에 더해집니다. 같은 기본 자료는 중복되지 않습니다.")
+            .setMessage(
+                "지금 매뉴얼에 더해집니다.\n" +
+                    "· 같은 기본 자료(쪽 번호)와 이미 같은 내용의 매뉴얼은 건너뜁니다.\n" +
+                    "· zip 안의 사진·첨부 파일이 없거나 손상되었으면 아무것도 바꾸지 않고 이유를 보여 줍니다.\n" +
+                    "· 복원 중 오류가 나면 이전 상태로 모두 되돌립니다."
+            )
             .setPositiveButton("가져오기") { _, _ -> importFrom(uri) }
             .setNegativeButton("취소", null)
             .show()
@@ -315,19 +320,67 @@ class SettingsActivity : ComponentActivity() {
     private fun importFrom(uri: Uri) {
         toast("가져오는 중…")
         Thread {
-            val result = runCatching {
-                contentResolver.openInputStream(uri)?.use { input -> BackupManager.importZip(this, db, input) }
-            }.getOrNull()
+            val outcome = runCatching {
+                contentResolver.openInputStream(uri)?.use { input ->
+                    BackupManager.importZip(this, db, input)
+                } ?: throw BackupManager.ImportException("백업 파일을 열 수 없습니다 (파일이 없거나 읽을 수 없음)")
+            }
             runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
                 refreshInfo()
+                val result = outcome.getOrNull()
                 if (result == null) {
-                    toast("가져오지 못했습니다 (zip 파일인지 확인)")
+                    val error = outcome.exceptionOrNull()
+                    val reason = (error as? BackupManager.ImportException)?.message
+                        ?: "가져오지 못했습니다: ${error?.message ?: error?.javaClass?.simpleName ?: "알 수 없는 오류"}"
+                    AlertDialog.Builder(this, android.R.style.Theme_Material_Light_Dialog_Alert)
+                        .setTitle("복원하지 못했습니다")
+                        .setMessage("$reason\n\n지금 매뉴얼과 사진·첨부 파일은 그대로입니다.")
+                        .setPositiveButton("닫기", null)
+                        .show()
                 } else {
-                    toast("매뉴얼 ${result.added}건 · 사진 ${result.photos}장 추가" +
-                        if (result.skipped > 0) " (건너뜀 ${result.skipped}건)" else "")
+                    showImportResult(result)
                 }
             }
         }.start()
+    }
+
+    /** 복원 성공·건너뜀·확인이 필요한 항목을 구체적으로 보여 준다 */
+    private fun showImportResult(r: BackupManager.ImportResult) {
+        val lines = ArrayList<String>()
+        lines += "추가된 매뉴얼 ${r.added}건"
+        if (r.skipped > 0) {
+            val parts = ArrayList<String>()
+            if (r.skippedBuiltin > 0) parts += "이미 있는 기본 자료 ${r.skippedBuiltin}건"
+            if (r.skippedDuplicate > 0) parts += "이미 있는 매뉴얼 ${r.skippedDuplicate}건"
+            val rest = r.skipped - r.skippedBuiltin - r.skippedDuplicate
+            if (rest > 0) parts += "건너뜀 ${rest}건"
+            lines += "건너뜀 ${r.skipped}건" + (if (parts.isNotEmpty()) " (${parts.joinToString(" · ")})" else "")
+        }
+        if (r.photos > 0) lines += "사진 ${r.photos}장"
+        if (r.files > 0) lines += "첨부 파일 ${r.files}개"
+        if (r.contactsAdded > 0 || r.contactsReused > 0) {
+            lines += "명함 새로 ${r.contactsAdded}건" +
+                (if (r.contactsReused > 0) " · 이미 있어 재사용 ${r.contactsReused}건" else "")
+        }
+        val msg = buildString {
+            append(lines.joinToString("\n"))
+            if (r.warnings.isNotEmpty()) {
+                append("\n\n확인이 필요한 항목 ${r.warnings.size}건\n")
+                r.warnings.take(8).forEach { append("· $it\n") }
+                if (r.warnings.size > 8) append("… 외 ${r.warnings.size - 8}건")
+            }
+            if (r.failed.isNotEmpty()) {
+                append("\n\n건너뛴 항목 ${r.failed.size}건\n")
+                r.failed.take(8).forEach { append("· $it\n") }
+                if (r.failed.size > 8) append("… 외 ${r.failed.size - 8}건")
+            }
+        }.trim()
+        AlertDialog.Builder(this, android.R.style.Theme_Material_Light_Dialog_Alert)
+            .setTitle("백업 복원 결과")
+            .setMessage(msg)
+            .setPositiveButton("닫기", null)
+            .show()
     }
 
     private fun toast(msg: String) = Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
