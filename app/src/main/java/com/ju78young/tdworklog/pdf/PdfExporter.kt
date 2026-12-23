@@ -228,13 +228,29 @@ class PdfExporter(
             if (y + h > PAGE_H - MARGIN_BOTTOM) newPage()
         }
 
-        private fun layout(tp: TextPaint, text: String, width: Float, spacing: Float = LINE_SPACING): StaticLayout =
-            StaticLayout.Builder.obtain(text, 0, text.length, tp, max(1f, width).toInt())
+        private fun layout(
+            tp: TextPaint,
+            text: String,
+            width: Float,
+            spacing: Float = LINE_SPACING,
+            maxLines: Int = Int.MAX_VALUE
+        ): StaticLayout {
+            val builder = StaticLayout.Builder.obtain(text, 0, text.length, tp, max(1f, width).toInt())
                 .setLineSpacing(0f, spacing)
                 .setIncludePad(false)
                 .setBreakStrategy(StaticLayout.BREAK_STRATEGY_SIMPLE)
                 .setHyphenationFrequency(StaticLayout.HYPHENATION_FREQUENCY_NONE)
-                .build()
+            if (maxLines != Int.MAX_VALUE) {
+                builder.setMaxLines(maxLines)
+                builder.setEllipsize(TextUtils.TruncateAt.END)
+            }
+            return builder.build()
+        }
+
+        /** 제목(한 덩어리)과 그 뒤에 이어질 첫 줄이 이 쪽에 함께 들어갈 자리가 있는지 — 없으면 새 쪽 */
+        private fun ensureRoomForNext(gapBefore: Float, headingH: Float, firstLineH: Float) {
+            if (y + gapBefore + headingH + firstLineH > PAGE_H - MARGIN_BOTTOM) newPage()
+        }
 
         private fun drawLayout(sl: StaticLayout, x: Float, top: Float) {
             val c = canvas ?: return
@@ -411,6 +427,7 @@ class PdfExporter(
 
             // 첨부 목록은 본문 쪽 아래에 먼저 인쇄한다(사진 뒤에 두면 첨부만 있는 빈 쪽이 생긴다).
             if (d.files.isNotEmpty()) {
+                ensureRoomForNext(10f, pSection.textSize * LINE_SPACING + 6f, pBody.textSize * 1.3f)
                 flow(pSection, "첨부 파일 ${d.files.size}개", gapBefore = 10f, gapAfter = 6f)
                 for (line in attachmentLines(d.files)) {
                     flow(pBody, line, gapAfter = 1f, spacing = 1.3f)
@@ -454,7 +471,6 @@ class PdfExporter(
         private fun contactBlock(contact: ContactPerson) {
             val lines = contactLines(contact)
             if (lines.isEmpty()) return
-            flow(pSection, "담당자", gapBefore = 4f, gapAfter = 6f)
             // 명함 사진이 있으면 오른쪽에 작게 넣고 글자 폭을 그만큼 줄인다
             val photoBounds = if (contact.photoPath.isNotBlank()) {
                 ImageStore.bounds(ctx, false, contact.photoPath)
@@ -469,7 +485,9 @@ class PdfExporter(
             }
             val textH = layouts.sumOf { it.height } + (layouts.size - 1) * 3
             val boxH = max(textH.toFloat(), photoH) + 20f
-            ensure(boxH)
+            // 「담당자」 제목과 상자가 함께 들어갈 자리가 없으면 새 쪽에서 시작(제목만 남지 않게)
+            ensureRoomForNext(4f, pSection.textSize * LINE_SPACING + 6f, boxH)
+            flow(pSection, "담당자", gapBefore = 4f, gapAfter = 6f)
             val top = y
             val c = canvas
             if (!dry && c != null) {
@@ -504,6 +522,10 @@ class PdfExporter(
 
         private fun section(label: String, body: String) {
             if (body.isBlank()) return
+            // 제목만 쪽 아래에 남고 본문이 다음 쪽으로 떨어지지 않게 — 제목 + 본문 첫 줄이 함께 들어갈 자리를 본다
+            val labelH = pSection.textSize * LINE_SPACING + 4f
+            val firstLineH = pBody.textSize * (LINE_SPACING + 0.1f)
+            ensureRoomForNext(12f, labelH, firstLineH)
             flow(pSection, label, gapBefore = 12f, gapAfter = 4f)
             flow(pBody, body, gapAfter = 2f, spacing = LINE_SPACING + 0.1f)
         }
@@ -512,7 +534,8 @@ class PdfExporter(
 
         private fun captionFor(photo: LogPhoto, no: Int, cellW: Float): Caption {
             val text = photo.caption.trim().ifEmpty { "사진 $no" }
-            val lay = layout(pCaption, text, (cellW - 6f).coerceAtLeast(10f), CAPTION_SPACING)
+            // 긴 설명은 두 줄까지 — 넘치면 잘려 보이지 않게 「…」로 줄인다
+            val lay = layout(pCaption, text, (cellW - 6f).coerceAtLeast(10f), CAPTION_SPACING, maxLines = 2)
             val lineH = pCaption.textSize * CAPTION_SPACING
             return Caption(lay, min(lay.height.toFloat(), lineH * 2) + 4f)
         }
@@ -599,32 +622,76 @@ class PdfExporter(
 
         private fun tableBlock(table: LogTable, no: Int) {
             if (table.rows == 0 || table.cols == 0) return
+            val widths = tableWidths(table)
+            // 표 제목 + 머리글 줄(또는 첫 줄)이 함께 들어갈 자리가 없으면 새 쪽에서 시작 —
+            // 제목만 쪽 아래에 남고 표가 다음 쪽으로 넘어가는 일을 막는다
+            val titleH = pSub.textSize * LINE_SPACING + 5f
+            val firstLineH = pCell.textSize * 1.25f + 9f
+            ensureRoomForNext(8f, titleH, firstLineH)
             flow(
                 pSub,
                 table.title.ifBlank { "표 $no" },
                 gapBefore = 8f,
                 gapAfter = 5f
             )
-            val widths = tableWidths(table)
             var r = 0
             while (r < table.rows) {
                 val isHead = table.hasHeader && r == 0
                 val tp = if (isHead) pCellHead else pCell
-                val layouts = (0 until table.cols).map { c ->
-                    layout(tp, table.cell(r, c), widths[c] - 8f, 1.25f)
-                }
-                val h = layouts.maxOf { it.height } + 9f
-                if (y + h > PAGE_H - MARGIN_BOTTOM) {
-                    newPage()
-                    // 쪽이 바뀌면 머리글 줄을 다시 그린다
-                    if (table.hasHeader && r > 0) {
-                        drawTableRow(table, 0, widths, head = true)
-                    }
-                }
-                drawTableRowLayouts(layouts, widths, h, head = isHead)
+                val texts = Array(table.cols) { c -> table.cell(r, c) }
+                drawRowAcrossPages(table, r, widths, tp, isHead, texts)
                 r++
             }
             y += 12f
+        }
+
+        /**
+         * 표 한 줄(행)을 그린다. 쪽 아래 자리가 모자라면 줄 단위로 끊어 다음 쪽에 이어 그리고,
+         * 쪽이 바뀔 때는 머리글 줄을 다시 그린다(행이 아무리 길어도 쪽 밖으로 넘치지 않는다).
+         */
+        private fun drawRowAcrossPages(
+            table: LogTable,
+            row: Int,
+            widths: FloatArray,
+            tp: TextPaint,
+            head: Boolean,
+            initial: Array<String>
+        ) {
+            var rest = initial
+            var firstPart = true
+            while (true) {
+                val layouts = rest.mapIndexed { c, s -> layout(tp, s, widths[c] - 8f, 1.25f) }
+                val fullH = layouts.maxOf { it.height } + 9f
+                val avail = PAGE_H - MARGIN_BOTTOM - y
+                if (fullH <= avail) {
+                    drawTableRowLayouts(layouts, widths, fullH, head && firstPart)
+                    return
+                }
+                // 이 쪽 남은 자리에 들어가는 줄 수(칸마다)
+                val take = IntArray(layouts.size) { c ->
+                    var n = 0
+                    while (n < layouts[c].lineCount && layouts[c].getLineBottom(n) + 9f <= avail) n++
+                    n
+                }
+                if ((take.maxOrNull() ?: 0) <= 0) {
+                    // 한 줄도 못 넣으면 새 쪽으로 (머리글은 다시 그린다)
+                    newPage()
+                    if (table.hasHeader && row > 0) drawTableRow(table, 0, widths, head = true)
+                    continue
+                }
+                val h = layouts.indices.filter { take[it] > 0 }
+                    .maxOf { layouts[it].getLineBottom(take[it] - 1) } + 9f
+                drawTableRowLayouts(layouts, widths, h, head && firstPart)
+                val next = Array(rest.size) { c ->
+                    val sl = layouts[c]
+                    if (take[c] >= sl.lineCount) "" else rest[c].substring(sl.getLineStart(take[c])).trimStart('\n', ' ')
+                }
+                rest = next
+                firstPart = false
+                if (rest.all { it.isBlank() }) return
+                newPage()
+                if (table.hasHeader && row > 0) drawTableRow(table, 0, widths, head = true)
+            }
         }
 
         private fun drawTableRow(table: LogTable, row: Int, widths: FloatArray, head: Boolean) {
