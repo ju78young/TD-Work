@@ -412,6 +412,11 @@ class LogDb private constructor(context: Context) :
                     put("sort_order", index)
                 }
                 if (p.id > 0L) {
+                    // 사진을 다른 파일로 바꿔 끼우면 옛 파일은 커밋 뒤에 지운다(파일이 남지 않게)
+                    val old = photo(p.id)
+                    if (old != null && old.entryId == id && old.path != p.path && !old.isAsset) {
+                        photoFilesToDelete += old.path
+                    }
                     val n = db.update("photos", values, "id = ? AND entry_id = ?", arrayOf(p.id.toString(), id.toString()))
                     if (n != 1) throw SaveException("사진 정보를 저장하지 못했습니다")
                 } else {

@@ -136,6 +136,10 @@ class ViewerActivity : ComponentActivity() {
 
         // 도면은 확대해 읽어야 하므로 긴 변 3600px 로 읽는다
         val bmp = ImageStore.loadBitmap(this, photo.isAsset, photo.path, 3600)
+        if (bmp == null) {
+            // 파일이 없거나 그림이 아닌 파일 — 캄캄한 화면 대신 이유를 보여 준다
+            caption.text = "사진을 불러올 수 없습니다 (파일이 없거나 그림 파일이 아닙니다)"
+        }
         zoom.setBitmap(bmp)
     }
 
