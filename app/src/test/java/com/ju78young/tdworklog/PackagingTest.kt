@@ -38,10 +38,10 @@ class PackagingTest {
     }
 
     @Test
-    fun `버전이 1_1_7 이다`() {
+    fun `버전이 1_1_8 이다`() {
         val gradle = read("build.gradle.kts")
-        assertTrue(gradle.contains("versionCode = 10107"))
-        assertTrue(gradle.contains("versionName = \"1.1.7\""))
+        assertTrue(gradle.contains("versionCode = 10108"))
+        assertTrue(gradle.contains("versionName = \"1.1.8\""))
         assertEquals("com.ju78young.tdworklog", Regex("applicationId = \"([^\"]+)\"").find(gradle)!!.groupValues[1])
     }
 }
